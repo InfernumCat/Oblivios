@@ -1,5 +1,6 @@
 #include <cstring>
 #include <unordered_set>
+#include <vector>
 
 #include "dxvk_adapter.h"
 #include "dxvk_device.h"
@@ -263,7 +264,7 @@ namespace dxvk {
           DxvkDeviceFeatures  enabledFeatures) {
     DxvkDeviceExtensions devExtensions;
 
-    std::array<DxvkExt*, 28> devExtensionList = {{
+    std::vector<DxvkExt*> devExtensionList = {
       &devExtensions.amdMemoryOverallocationBehaviour,
       &devExtensions.amdShaderFragmentMask,
       &devExtensions.ext4444Formats,
@@ -292,7 +293,10 @@ namespace dxvk {
       &devExtensions.khrSwapchain,
       &devExtensions.nvxBinaryImport,
       &devExtensions.nvxImageViewHandle,
-    }};
+    };
+#ifdef VK_ENABLE_BETA_EXTENSIONS
+    devExtensionList.push_back(&devExtensions.khrPortabilitySubset);
+#endif
 
     // Only enable Cuda interop extensions in 64-bit builds in
     // order to avoid potential driver or address space issues.
@@ -400,6 +404,13 @@ namespace dxvk {
       enabledFeatures.khrBufferDeviceAddress.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_BUFFER_DEVICE_ADDRESS_FEATURES_KHR;
       enabledFeatures.khrBufferDeviceAddress.pNext = std::exchange(enabledFeatures.core.pNext, &enabledFeatures.khrBufferDeviceAddress);
     }
+#ifdef VK_ENABLE_BETA_EXTENSIONS
+    if (devExtensions.khrPortabilitySubset) {
+      enabledFeatures.khrPortabilitySubset = m_deviceFeatures.khrPortabilitySubset;
+      enabledFeatures.khrPortabilitySubset.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PORTABILITY_SUBSET_FEATURES_KHR;
+      enabledFeatures.khrPortabilitySubset.pNext = std::exchange(enabledFeatures.core.pNext, &enabledFeatures.khrPortabilitySubset);
+    }
+#endif
 
     // Report the desired overallocation behaviour to the driver
     VkDeviceMemoryOverallocationCreateInfoAMD overallocInfo;
@@ -579,6 +590,12 @@ namespace dxvk {
 
     m_deviceInfo.coreSubgroup.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_PROPERTIES;
     m_deviceInfo.coreSubgroup.pNext = std::exchange(m_deviceInfo.core.pNext, &m_deviceInfo.coreSubgroup);
+#ifdef VK_ENABLE_BETA_EXTENSIONS
+    if (m_deviceExtensions.supports(VK_KHR_PORTABILITY_SUBSET_EXTENSION_NAME)) {
+      m_deviceInfo.khrPortabilitySubset.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PORTABILITY_SUBSET_PROPERTIES_KHR;
+      m_deviceInfo.khrPortabilitySubset.pNext = std::exchange(m_deviceInfo.core.pNext, &m_deviceInfo.khrPortabilitySubset);
+    }
+#endif
 
     if (m_deviceExtensions.supports(VK_EXT_CONSERVATIVE_RASTERIZATION_EXTENSION_NAME)) {
       m_deviceInfo.extConservativeRasterization.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_CONSERVATIVE_RASTERIZATION_PROPERTIES_EXT;
@@ -622,6 +639,12 @@ namespace dxvk {
 
     // Query full device properties for all enabled extensions
     m_vki->vkGetPhysicalDeviceProperties2(m_handle, &m_deviceInfo.core);
+#ifdef VK_ENABLE_BETA_EXTENSIONS
+    if (m_deviceExtensions.supports(VK_KHR_PORTABILITY_SUBSET_EXTENSION_NAME)) {
+      Logger::info(str::format("Portability subset minimum vertex stride alignment: ",
+        m_deviceInfo.khrPortabilitySubset.minVertexInputBindingStrideAlignment));
+    }
+#endif
     
     // Nvidia reports the driver version in a slightly different format
     if (DxvkGpuVendor(m_deviceInfo.core.properties.vendorID) == DxvkGpuVendor::Nvidia) {
@@ -640,6 +663,12 @@ namespace dxvk {
 
     m_deviceFeatures.shaderDrawParameters.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_DRAW_PARAMETERS_FEATURES;
     m_deviceFeatures.shaderDrawParameters.pNext = std::exchange(m_deviceFeatures.core.pNext, &m_deviceFeatures.shaderDrawParameters);
+#ifdef VK_ENABLE_BETA_EXTENSIONS
+    if (m_deviceExtensions.supports(VK_KHR_PORTABILITY_SUBSET_EXTENSION_NAME)) {
+      m_deviceFeatures.khrPortabilitySubset.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PORTABILITY_SUBSET_FEATURES_KHR;
+      m_deviceFeatures.khrPortabilitySubset.pNext = std::exchange(m_deviceFeatures.core.pNext, &m_deviceFeatures.khrPortabilitySubset);
+    }
+#endif
 
     if (m_deviceExtensions.supports(VK_EXT_4444_FORMATS_EXTENSION_NAME)) {
       m_deviceFeatures.ext4444Formats.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_4444_FORMATS_FEATURES_EXT;

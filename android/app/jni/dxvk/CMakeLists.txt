@@ -3,7 +3,7 @@
 if(APPLE)
     set(DXVK_ENV_PLATFORM_SOURCE src/util/platform/util_env_darwin.cpp)
     set(DXVK_STRING_PLATFORM_SOURCE src/util/platform/util_string_darwin.cpp)
-    set(DXVK_PLATFORM_DEFINITIONS DXVK_PLATFORM_DARWIN)
+    set(DXVK_PLATFORM_DEFINITIONS DXVK_PLATFORM_DARWIN VK_ENABLE_BETA_EXTENSIONS)
     set(DXVK_LIBRARY_TYPE STATIC)
     set(DXVK_SDL_TARGET SDL2-static)
     set(DXVK_VULKAN_TARGET MoltenVKHeaders)
@@ -137,6 +137,11 @@ add_library(dxvk_d3d9 ${DXVK_LIBRARY_TYPE}
     src/wsi/sdl2/wsi_presenter_sdl2.cpp
     src/wsi/sdl2/wsi_window_sdl2.cpp
     src/wsi/sdl2/wsi_native_surface.cpp)
+if(APPLE)
+    # Use the same Vulkan-Headers revision as MoltenVK, including beta portability-subset declarations.
+    target_include_directories(dxvk_d3d9 BEFORE PRIVATE "${MVK_PACKAGE_DIR}/include")
+endif()
+
 target_include_directories(dxvk_d3d9 PRIVATE
     generated include include/native include/native/windows include/native/directx
     src/util src/dxvk src/d3d9 src/dxso src/wsi src/spirv src/vulkan ../sdlinc)
