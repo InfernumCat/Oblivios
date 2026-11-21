@@ -163,3 +163,8 @@ Latest pushed branch head: cc6ae5b.
 - `DxvkContext::bindVertexBuffer` now checks non-zero vertex strides against `minVertexInputBindingStrideAlignment` when the portability subset extension is enabled. The first violation is logged once with the actual stride and required alignment; no buffer data or stride is silently rewritten.
 - `dxvk_context.cpp` passed Apple-target syntax checks with beta extensions enabled and disabled. Existing unrelated C++17 deprecation/non-trivial-memory warnings remain; no errors were reported.
 - The repository does not contain Oblivion mesh/game assets, so actual stream-stride distributions cannot be proven offline. The new diagnostic is intended to settle this on the first real game run. It is not a runtime validation result.
+### BC texture capability diagnostics (2026-11-22)
+
+- D3D9 adapter initialization now checks optimal-tiling sampled-image support for BC1, BC2, and BC3 and emits a format-specific warning when a corresponding DXT texture family is unavailable. This makes a hardware limitation visible before asset loading instead of leaving it to appear as missing textures later.
+- `d3d9_adapter.cpp` passed Apple-target syntax checks with portability beta extensions enabled and disabled. The checks emitted existing C++17 deprecation and non-trivial-memory warnings, but no compile errors.
+- This is diagnostic only: no software BC decoder has been added, and support still needs confirmation on a real target GPU.

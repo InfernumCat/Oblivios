@@ -45,6 +45,20 @@ namespace dxvk {
     m_modeCacheFormat (D3D9Format::Unknown),
     m_d3d9Formats     (Adapter, m_parent->GetOptions()) {
     m_adapter->logAdapterInfo();
+
+    // Oblivion uses DXT1/DXT3/DXT5 textures. MoltenVK exposes BC
+    // compression only when the selected Metal device supports it.
+    const auto supportsBcSampling = [this] (VkFormat format) {
+      const VkFormatProperties props = m_adapter->formatProperties(format);
+      return (props.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT) != 0;
+    };
+
+    if (!supportsBcSampling(VK_FORMAT_BC1_RGBA_UNORM_BLOCK))
+      Logger::warn("D3D9Adapter: BC1/DXT1 sampling is unavailable on this GPU");
+    if (!supportsBcSampling(VK_FORMAT_BC2_UNORM_BLOCK))
+      Logger::warn("D3D9Adapter: BC2/DXT3 sampling is unavailable on this GPU");
+    if (!supportsBcSampling(VK_FORMAT_BC3_UNORM_BLOCK))
+      Logger::warn("D3D9Adapter: BC3/DXT5 sampling is unavailable on this GPU");
   }
 
   template <size_t N>
