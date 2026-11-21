@@ -1,4 +1,4 @@
-name: iOS launcher and runtime core compile
+name: iOS launcher, runtime core and MoltenVK compile
 
 on:
   workflow_dispatch:
@@ -10,6 +10,8 @@ on:
       - "gen/**"
       - "runtime/**"
       - "android/app/jni/SDL2/**"
+      - "third_party/MoltenVK/**"
+      - ".gitmodules"
       - ".github/workflows/ios-launcher.yml"
 
 permissions:
@@ -17,10 +19,55 @@ permissions:
   issues: write
 
 jobs:
-  simulator-build:
+  moltenvk-build:
     runs-on: macos-15
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: Fetch MoltenVK iOS dependencies
+        run: |
+          set -o pipefail
+          cd third_party/MoltenVK
+          ./fetchDependencies --ios --iossim 2>&1 | tee ../../moltenvk-dependencies.log
+      - name: Build MoltenVK for iOS device
+        run: |
+          set -o pipefail
+          cd third_party/MoltenVK
+          make ios 2>&1 | tee ../../moltenvk-ios.log
+      - name: Build MoltenVK for iOS Simulator
+        run: |
+          set -o pipefail
+          cd third_party/MoltenVK
+          make iossim 2>&1 | tee ../../moltenvk-iossim.log
+      - name: Upload MoltenVK build products
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: moltenvk-ios-frameworks-${{ github.run_number }}
+          path: third_party/MoltenVK/Package/**
+          if-no-files-found: error
+          retention-days: 14
+      - name: Upload MoltenVK logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: moltenvk-build-diagnostics-${{ github.run_number }}
+          path: |
+            moltenvk-dependencies.log
+            moltenvk-ios.log
+            moltenvk-iossim.log
+          if-no-files-found: warn
+          retention-days: 14
+
+  simulator-build:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
       - name: Configure iOS Simulator targets
         run: |
           set -o pipefail
@@ -29,7 +76,7 @@ jobs:
             -DCMAKE_OSX_SYSROOT=iphonesimulator \
             -DCMAKE_OSX_ARCHITECTURES=arm64 \
             -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 2>&1 | tee configure.log
-      - name: Build launcher app
+      - name: Build launcher app with UIKit Vulkan support
         run: |
           set -o pipefail
           cmake --build build/ios-simulator --config Debug --target OblivionLauncher 2>&1 | tee launcher-build.log

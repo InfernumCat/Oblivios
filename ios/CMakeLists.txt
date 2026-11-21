@@ -15,6 +15,9 @@ set(SDL_SHARED OFF CACHE BOOL "" FORCE)
 set(SDL_STATIC ON CACHE BOOL "" FORCE)
 set(SDL_TEST OFF CACHE BOOL "" FORCE)
 set(SDL2_DISABLE_SDL2MAIN ON CACHE BOOL "" FORCE)
+# SDL's UIKit backend provides VK_EXT_metal_surface through CAMetalLayer.
+# Keep this enabled explicitly so the iOS target exposes SDL_Vulkan_* APIs.
+set(SDL_VULKAN ON CACHE BOOL "Enable Vulkan surface support through MoltenVK" FORCE)
 add_subdirectory("${SDL_ROOT}" "${CMAKE_BINARY_DIR}/SDL2")
 
 add_executable(OblivionLauncher MACOSX_BUNDLE
