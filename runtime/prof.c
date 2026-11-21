@@ -14,6 +14,15 @@
 #include <dirent.h>
 #include <time.h>
 
+#if defined(LB_IOS)
+/* The sampling profiler depends on Linux /proc and platform-specific signal
+ * context layouts. It is diagnostic-only, so disable it on iOS until a native
+ * Darwin implementation is added. Keep the public entry points for callers. */
+void prof_start(void) {}
+void prof_report(void) {}
+void cpu_report(void) {}
+#else
+
 #define PROF_N (1u << 20)
 static uintptr_t *g_samp;
 static volatile uint32_t g_samp_n;
@@ -166,3 +175,4 @@ void cpu_report(void) {
     if (last_t != 0) LOG("cpu: %.0f%% of one core in total;%s", total, out);
     last_t = now;
 }
+#endif /* !LB_IOS */
