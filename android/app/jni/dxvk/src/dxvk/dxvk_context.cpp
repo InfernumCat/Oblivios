@@ -1,4 +1,5 @@
 #include <cstring>
+#include <atomic>
 #include <vector>
 #include <utility>
 
@@ -247,6 +248,17 @@ namespace dxvk {
     if (!m_state.vi.vertexBuffers[binding].matchesBuffer(buffer))
       m_vbTracked.clr(binding);
 
+#ifdef VK_ENABLE_BETA_EXTENSIONS
+    if (stride && m_device->extensions().khrPortabilitySubset) {
+      const uint32_t alignment = m_device->properties().khrPortabilitySubset.minVertexInputBindingStrideAlignment;
+      if (alignment > 1 && stride % alignment) {
+        static std::atomic_flag warned = ATOMIC_FLAG_INIT;
+        if (!warned.test_and_set(std::memory_order_relaxed))
+          Logger::warn(str::format("DxvkContext: Vertex buffer stride ", stride,
+            " is not aligned to portability-subset requirement ", alignment));
+      }
+    }
+#endif
     m_state.vi.vertexBuffers[binding] = buffer;
     m_flags.set(DxvkContextFlag::GpDirtyVertexBuffers);
     

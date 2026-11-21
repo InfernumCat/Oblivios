@@ -157,3 +157,9 @@ Latest pushed branch head: cc6ae5b.
 - `DxvkSampler` now forces `mipLodBias` to zero when `VK_KHR_portability_subset.samplerMipLodBias` is false, as required by the portability subset contract.
 - D3D9 rasterizer state falls back from point polygon mode to solid fill when `pointPolygons` is false. This avoids creating an invalid pipeline on MoltenVK; the uncommon D3D9 point-fill visual mode is not emulated.
 - Both modified translation units passed Apple-target syntax checks with `VK_ENABLE_BETA_EXTENSIONS` enabled and disabled. This validates both portability-subset and non-beta preprocessor paths, not object compilation or runtime behavior.
+
+### Vertex stride alignment diagnostics (2026-11-22)
+
+- `DxvkContext::bindVertexBuffer` now checks non-zero vertex strides against `minVertexInputBindingStrideAlignment` when the portability subset extension is enabled. The first violation is logged once with the actual stride and required alignment; no buffer data or stride is silently rewritten.
+- `dxvk_context.cpp` passed Apple-target syntax checks with beta extensions enabled and disabled. Existing unrelated C++17 deprecation/non-trivial-memory warnings remain; no errors were reported.
+- The repository does not contain Oblivion mesh/game assets, so actual stream-stride distributions cannot be proven offline. The new diagnostic is intended to settle this on the first real game run. It is not a runtime validation result.
