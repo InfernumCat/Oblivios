@@ -40,3 +40,5 @@ set_target_properties(OblivionLauncher PROPERTIES
   XCODE_ATTRIBUTE_TARGETED_DEVICE_FAMILY "1,2"
   XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED "NO"
 )
+
+include("${CMAKE_CURRENT_LIST_DIR}/RuntimeCore.cmake")
