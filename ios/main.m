@@ -6,6 +6,8 @@
 #include <string.h>
 #include "IOSBridge.h"
 
+extern int lb_runtime_main(int argc, char **argv);
+
 static volatile bool g_importFinished = false;
 static volatile bool g_importSucceeded = false;
 static char g_importedGamePath[4096];
@@ -48,12 +50,7 @@ int ios_launcher_main(int argc, char *argv[]) {
     char savePathUtf8[4096];
     [savePath getCString:savePathUtf8 maxLength:sizeof savePathUtf8 encoding:NSUTF8StringEncoding];
     char *runtimeArgv[] = { (char *)"Oblivion", g_importedGamePath, savePathUtf8, NULL };
-#ifdef LB_IOS_LAUNCHER_ONLY
-    NSLog(@"Game folder imported at %@. Runtime is not linked in this launcher-only build.", [NSString stringWithUTF8String:runtimeArgv[1]]);
-    return 0;
-#else
     return lb_runtime_main(3, runtimeArgv);
-#endif
 }
 
 int main(int argc, char *argv[]) {

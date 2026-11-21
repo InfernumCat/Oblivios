@@ -29,7 +29,6 @@ target_include_directories(OblivionLauncher PRIVATE
   "${SDL_ROOT}/include/SDL2"
   "${CMAKE_CURRENT_LIST_DIR}"
 )
-target_compile_definitions(OblivionLauncher PRIVATE LB_IOS_LAUNCHER_ONLY=1)
 # MoltenVK is built as an XCFramework by the CI dependency job and downloaded
 # before this project is configured. SDL's UIKit Vulkan backend resolves the
 # statically linked loader through RTLD_DEFAULT, so force-load the archive.
@@ -77,3 +76,4 @@ set_target_properties(OblivionLauncher PROPERTIES
 )
 
 include("${CMAKE_CURRENT_LIST_DIR}/RuntimeCore.cmake")
+target_link_libraries(OblivionLauncher PRIVATE OblivionRuntimeCore)
