@@ -3,6 +3,7 @@
  * player's log.txt shows where the time goes. save/noprof.txt turns it off. */
 #define _GNU_SOURCE
 #include "rt.h"
+#if !defined(LB_IOS)
 #include <dlfcn.h>
 #include <signal.h>
 #include <stdio.h>
@@ -14,6 +15,7 @@
 #include <dirent.h>
 #include <time.h>
 
+#endif
 #if defined(LB_IOS)
 /* The sampling profiler depends on Linux /proc and platform-specific signal
  * context layouts. It is diagnostic-only, so disable it on iOS until a native
