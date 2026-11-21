@@ -144,4 +144,11 @@ MoltenVK's default configuration advertises VK_KHR_portability_subset. DXVK now 
 
 After this change, all 118 DXVK C++ translation units and its C source passed another arm64-apple-ios15.0 syntax-only pass with VK_ENABLE_BETA_EXTENSIONS and Vulkan-Headers 1.4.363. The adapter and instance sources also passed syntax checks with beta extensions disabled, covering the Android/non-Apple preprocessor path. This still does not replace a real CMake build or runtime validation.
 
-Latest pushed branch head: 67364e9.
+Latest pushed branch head: cc6ae5b.
+### UIKit Vulkan and texture capability audit (2026-11-22)
+
+- SDL's UIKit Vulkan implementation uses the static-loader lookup path through RTLD_DEFAULT and requests the platform surface extension; its Objective-C source passed an arm64-apple-ios15.0 syntax check.
+- DXVK's SDL platform-extension provider merges SDL_Vulkan_GetInstanceExtensions into the instance create list. MoltenVK provides VK_EXT_metal_surface, so the UIKit CAMetalLayer surface path is represented in the instance extension list.
+- Oblivion's DXT1/DXT3/DXT5 formats map to Vulkan BC1/BC2/BC3. DXVK checks actual Vulkan format features before reporting D3D9 format support, and MoltenVK derives textureCompressionBC from MTLDevice.supportsBCTextureCompression. BC availability is therefore hardware-dependent and must be checked on the target iPhone; no software BC decompression fallback has been added.
+
+Latest pushed branch head: cc6ae5b.
