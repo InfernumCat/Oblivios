@@ -431,7 +431,9 @@ static void bisect_present(void) {
         char cmd[256];
         snprintf(cmd, sizeof cmd, "import -window root %s/skip_%03d.png",
                  getenv("LB_BISECT_DIR") ? getenv("LB_BISECT_DIR") : ".", k / 2);
+#if !defined(__APPLE__)
         if (system(cmd)) {}
+#endif
     }
     g_draw_no = 0;
     g_bisect = g_frame >= g_bisect_from && g_frame < g_bisect_from + 160;
