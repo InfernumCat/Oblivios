@@ -1,4 +1,4 @@
-﻿# iOS port investigation (experimental)
+# iOS port investigation (experimental)
 
 Branch: `ios-moltenvk-experiment`
 
@@ -116,3 +116,25 @@ Inspected bundled SDL2 UIKit implementation in `android/app/jni/SDL2/src/video/u
 Added an iOS simulator CMake launcher target (`ios/CMakeLists.txt`) that compiles the bundled SDL2 static library plus `ios/main.m` and `IOSBridge.mm`, packages them as a landscape iOS app bundle, and uses `LB_IOS_LAUNCHER_ONLY` to avoid pretending the runtime/DXVK are linked. Added `ios/Info.plist` and `.github/workflows/ios-launcher.yml` to run configure/build on macOS 15/Xcode for the arm64 simulator on manual dispatch or relevant branch changes.
 
 This is a launcher-only smoke build, not the game. The Windows remote host has no CMake executable in PATH and no Apple SDK, so it cannot be configured or built locally. CI's first run is still pending and will be the first actual compile check.
+
+## Current integration state (2026-11-22)
+
+This section supersedes earlier scaffold-only status notes above.
+
+- ios/main.m uses SDL's SDL_UIKitRunApp, presents the asynchronous folder picker, then calls lb_runtime_main(3, argv) with the imported game path and sandbox save path.
+- OblivionLauncher now links OblivionRuntimeCore. The runtime target includes the DXVK D3D9 target and SDL2 static target, so the D3D9 bridge's Direct3DCreate9 reference resolves through the static DXVK dependency.
+- DXVK is built as STATIC on Apple platforms and remains SHARED on Android. Apple CMake selects Darwin environment and UTF-8/wide-string implementations, uses SDL2-static, and consumes Vulkan headers through MoltenVKHeaders; the launcher force-loads the MoltenVK static archive.
+- iOS runtime stderr is written to Documents/Oblivion/Save/log.txt.
+- CI now configures/builds both arm64 iOS Simulator and arm64 iPhone device targets on macOS 15.
+
+### Apple-target syntax checks completed on the Windows host
+
+Using the available iPhoneOS SDK at D:\NXNativeWindows\sdk\iPhoneOS.sdk and Clang targeting arm64-apple-ios15.0:
+
+- All 118 C++ translation units listed by the DXVK CMake target passed -fsyntax-only; the target's C source also passed.
+- ios/main.m, ios/IOSBridge.mm, runtime/main.c, runtime/platform_sdl.c, runtime/d3d9_bridge.cpp, and runtime/hud_screen.cpp passed syntax-only checks.
+- The Darwin UTF-8 conversion was additionally compiled and exercised with Cyrillic and accented text on the Windows host.
+
+These are compiler syntax checks, NOT a CMake configure, object build, final link, simulator launch, or real-device test. CMake and Xcode are not available on this Windows machine. MoltenVK extension/feature compatibility, GPU rendering, app lifecycle under suspension, audio, and touch/controller behavior remain unverified.
+
+Latest pushed branch head at the time of this note: 2e14fb2 (ios-moltenvk-experiment).

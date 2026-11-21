@@ -67,3 +67,23 @@ This is a source-level integration attempt only. It is not verified to compile o
 - `LB_IOS_LAUNCHER_ONLY` makes this smoke target intentionally stop after folder import. It does **not** link Oblivion runtime or DXVK/MoltenVK; the purpose is to get a first Apple-toolchain compile of SDL/UIKit and the picker bridge.
 
 This Windows host has no CMake executable in PATH, so the workflow cannot be locally configured or executed here. The first CI run will reveal any Xcode/CMake integration issues. This is a build scaffold, not a playable app.
+
+## Current integration state (2026-11-22)
+
+This section supersedes the earlier scaffold-only notes below.
+
+- The app uses SDL's UIKit entry point, imports and validates the selected game folder, then enters lb_runtime_main with sandbox game/save paths.
+- OblivionLauncher links the static OblivionRuntimeCore; that target depends on static DXVK D3D9 and SDL2. MoltenVK is force-loaded into the app.
+- Apple CMake selects Darwin platform utility sources and SDL2-static; Android keeps its existing shared DXVK configuration.
+- Runtime diagnostics are written to Documents/Oblivion/Save/log.txt.
+- GitHub Actions is configured to build both the arm64 simulator app and arm64 iPhone app on macOS 15.
+
+### What has been checked
+
+With the iPhoneOS SDK and Clang targeting arm64-apple-ios15.0, syntax-only checks passed for all 118 DXVK C++ translation units in its CMake target, the DXVK C source, the iOS entry point and UIKit bridge, the runtime entry/platform files, and the D3D9/HUD bridge files.
+
+### What is not yet proven
+
+No full CMake configure, Xcode build, final app link, simulator boot, or real iPhone run has been completed from the Windows host. The syntax checks do not prove link correctness or runtime behavior. MoltenVK's required extension/feature coverage, actual Vulkan surface creation, rendering, suspend/resume, audio, and touch/controller input still require CI and device validation. Picker cancellation currently exits the app; retry/error UI and import progress remain unfinished.
+
+Latest pushed branch head: 2e14fb2.
