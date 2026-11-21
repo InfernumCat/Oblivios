@@ -83,7 +83,7 @@ jobs:
             -DCMAKE_OSX_SYSROOT=iphonesimulator \
             -DCMAKE_OSX_ARCHITECTURES=arm64 \
             -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 2>&1 | tee configure.log
-      - name: Build launcher app with UIKit Vulkan support
+      - name: Build full iOS app with runtime, DXVK and MoltenVK
         run: |
           set -o pipefail
           cmake --build build/ios-simulator --config Debug --target OblivionLauncher 2>&1 | tee launcher-build.log

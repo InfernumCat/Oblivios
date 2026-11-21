@@ -509,6 +509,16 @@ int main(int argc, char **argv) {
 #endif
     if (argc > 1) snprintf(g_game_dir, sizeof g_game_dir, "%s", argv[1]);
     if (argc > 2) snprintf(g_save_dir, sizeof g_save_dir, "%s", argv[2]);
+#ifdef LB_IOS
+    {
+        char logp[1100];
+        mkdir(g_save_dir, 0777);
+        snprintf(logp, sizeof logp, "%s/log.txt", g_save_dir);
+        if (freopen(logp, "w", stderr))
+            setvbuf(stderr, NULL, _IOLBF, 0);
+        if (!env) g_log_level = 1;
+    }
+#endif
     MEM = mmap(NULL, 1ull << 32, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
     if (MEM == MAP_FAILED) rt_fatal("cannot reserve guest address space");
     /* keep the null page inaccessible to catch null derefs */
