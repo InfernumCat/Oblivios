@@ -30,10 +30,39 @@ target_include_directories(OblivionLauncher PRIVATE
   "${CMAKE_CURRENT_LIST_DIR}"
 )
 target_compile_definitions(OblivionLauncher PRIVATE LB_IOS_LAUNCHER_ONLY=1)
+# MoltenVK is built as an XCFramework by the CI dependency job and downloaded
+# before this project is configured. SDL's UIKit Vulkan backend resolves the
+# statically linked loader through RTLD_DEFAULT, so force-load the archive.
+set(MVK_PACKAGE_DIR "${CMAKE_CURRENT_LIST_DIR}/../third_party/MoltenVK/Package/Release/MoltenVK")
+set(MVK_XCFWK "${MVK_PACKAGE_DIR}/static/MoltenVK.xcframework")
+if(CMAKE_OSX_SYSROOT MATCHES "iphonesimulator")
+  file(GLOB MVK_PLATFORM_SLICES LIST_DIRECTORIES TRUE "${MVK_XCFWK}/*-simulator")
+else()
+  file(GLOB MVK_PLATFORM_SLICES LIST_DIRECTORIES TRUE "${MVK_XCFWK}/ios-arm64")
+endif()
+list(LENGTH MVK_PLATFORM_SLICES MVK_SLICE_COUNT)
+if(NOT MVK_SLICE_COUNT EQUAL 1)
+  message(FATAL_ERROR "Expected one MoltenVK XCFramework slice for ${CMAKE_OSX_SYSROOT}, found ${MVK_SLICE_COUNT}: ${MVK_PLATFORM_SLICES}")
+endif()
+list(GET MVK_PLATFORM_SLICES 0 MVK_PLATFORM_SLICE)
+set(MVK_STATIC_LIBRARY "${MVK_PLATFORM_SLICE}/libMoltenVK.a")
+if(NOT EXISTS "${MVK_STATIC_LIBRARY}")
+  message(FATAL_ERROR "Missing MoltenVK archive in ${MVK_PLATFORM_SLICE}: ${MVK_STATIC_LIBRARY}. Build/download the MoltenVK XCFramework first.")
+endif()
+if(NOT EXISTS "${MVK_PACKAGE_DIR}/include")
+  message(FATAL_ERROR "Missing MoltenVK headers in ${MVK_PACKAGE_DIR}/include")
+endif()
+target_include_directories(OblivionLauncher PRIVATE "${MVK_PACKAGE_DIR}/include")
+target_link_options(OblivionLauncher PRIVATE "-Wl,-force_load,${MVK_STATIC_LIBRARY}")
 target_link_libraries(OblivionLauncher PRIVATE SDL2-static
   "-framework UIKit"
   "-framework Foundation"
   "-framework UniformTypeIdentifiers"
+  "-framework Metal"
+  "-framework QuartzCore"
+  "-framework CoreGraphics"
+  "-framework IOSurface"
+  c++
 )
 set_target_properties(OblivionLauncher PROPERTIES
   MACOSX_BUNDLE TRUE
