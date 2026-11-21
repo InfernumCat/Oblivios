@@ -138,3 +138,10 @@ Using the available iPhoneOS SDK at D:\NXNativeWindows\sdk\iPhoneOS.sdk and Clan
 These are compiler syntax checks, NOT a CMake configure, object build, final link, simulator launch, or real-device test. CMake and Xcode are not available on this Windows machine. MoltenVK extension/feature compatibility, GPU rendering, app lifecycle under suspension, audio, and touch/controller behavior remain unverified.
 
 Latest pushed branch head at the time of this note: 2e14fb2 (ios-moltenvk-experiment).
+### Vulkan portability follow-up (2026-11-22)
+
+MoltenVK's default configuration advertises VK_KHR_portability_subset. DXVK now conditionally enables that device extension when advertised, queries its feature and property structures, passes the supported portability features into vkCreateDevice, and logs minVertexInputBindingStrideAlignment. The Apple DXVK target defines VK_ENABLE_BETA_EXTENSIONS and places the MoltenVK Vulkan-Headers directory before DXVK's bundled Vulkan 1.2 headers, avoiding a mixed-version beta-header include.
+
+After this change, all 118 DXVK C++ translation units and its C source passed another arm64-apple-ios15.0 syntax-only pass with VK_ENABLE_BETA_EXTENSIONS and Vulkan-Headers 1.4.363. The adapter and instance sources also passed syntax checks with beta extensions disabled, covering the Android/non-Apple preprocessor path. This still does not replace a real CMake build or runtime validation.
+
+Latest pushed branch head: 67364e9.
