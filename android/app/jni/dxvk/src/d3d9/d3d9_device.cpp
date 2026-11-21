@@ -5679,6 +5679,13 @@ namespace dxvk {
     state.depthClipEnable = true;
     state.frontFace       = VK_FRONT_FACE_CLOCKWISE;
     state.polygonMode     = DecodeFillMode(D3DFILLMODE(rs[D3DRS_FILLMODE]));
+#ifdef VK_ENABLE_BETA_EXTENSIONS
+    // MoltenVK reports pointPolygons=false on current Apple GPU families.
+    // Preserve valid rendering by falling back to solid fill for this rare state.
+    if (state.polygonMode == VK_POLYGON_MODE_POINT
+     && !m_dxvkDevice->features().khrPortabilitySubset.pointPolygons)
+      state.polygonMode = VK_POLYGON_MODE_FILL;
+#endif
     state.conservativeMode = VK_CONSERVATIVE_RASTERIZATION_MODE_DISABLED_EXT;
     state.sampleCount     = 0;
 

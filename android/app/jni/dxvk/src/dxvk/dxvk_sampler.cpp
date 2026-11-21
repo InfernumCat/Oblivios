@@ -24,6 +24,12 @@ namespace dxvk {
     samplerInfo.addressModeV            = info.addressModeV;
     samplerInfo.addressModeW            = info.addressModeW;
     samplerInfo.mipLodBias              = info.mipmapLodBias;
+#ifdef VK_ENABLE_BETA_EXTENSIONS
+    // MoltenVK may expose VK_KHR_portability_subset without supporting
+    // samplerMipLodBias. Vulkan requires a zero bias in that case.
+    if (!device->features().khrPortabilitySubset.samplerMipLodBias)
+      samplerInfo.mipLodBias = 0.0f;
+#endif
     samplerInfo.anisotropyEnable        = info.useAnisotropy;
     samplerInfo.maxAnisotropy           = info.maxAnisotropy;
     samplerInfo.compareEnable           = info.compareToDepth;

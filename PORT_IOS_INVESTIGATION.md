@@ -152,3 +152,8 @@ Latest pushed branch head: cc6ae5b.
 - Oblivion's DXT1/DXT3/DXT5 formats map to Vulkan BC1/BC2/BC3. DXVK checks actual Vulkan format features before reporting D3D9 format support, and MoltenVK derives textureCompressionBC from MTLDevice.supportsBCTextureCompression. BC availability is therefore hardware-dependent and must be checked on the target iPhone; no software BC decompression fallback has been added.
 
 Latest pushed branch head: cc6ae5b.
+### Portability-subset runtime guards (2026-11-22)
+
+- `DxvkSampler` now forces `mipLodBias` to zero when `VK_KHR_portability_subset.samplerMipLodBias` is false, as required by the portability subset contract.
+- D3D9 rasterizer state falls back from point polygon mode to solid fill when `pointPolygons` is false. This avoids creating an invalid pipeline on MoltenVK; the uncommon D3D9 point-fill visual mode is not emulated.
+- Both modified translation units passed Apple-target syntax checks with `VK_ENABLE_BETA_EXTENSIONS` enabled and disabled. This validates both portability-subset and non-beta preprocessor paths, not object compilation or runtime behavior.
