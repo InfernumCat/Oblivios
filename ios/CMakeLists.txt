@@ -52,6 +52,9 @@ endif()
 if(NOT EXISTS "${MVK_PACKAGE_DIR}/include")
   message(FATAL_ERROR "Missing MoltenVK headers in ${MVK_PACKAGE_DIR}/include")
 endif()
+# DXVK consumes Vulkan declarations; Vulkan entry points are force-loaded from MoltenVK below.
+add_library(MoltenVKHeaders INTERFACE)
+target_include_directories(MoltenVKHeaders INTERFACE "${MVK_PACKAGE_DIR}/include")
 target_include_directories(OblivionLauncher PRIVATE "${MVK_PACKAGE_DIR}/include")
 target_link_options(OblivionLauncher PRIVATE "-Wl,-force_load,${MVK_STATIC_LIBRARY}")
 target_link_libraries(OblivionLauncher PRIVATE SDL2-static

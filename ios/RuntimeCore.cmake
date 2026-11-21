@@ -1,5 +1,5 @@
 # iOS runtime compilation experiment: compile game core separately from launcher.
-# This target intentionally excludes DXVK/graphics until platform dependencies are ported.
+# DXVK is built as a static iOS dependency; the launcher supplies MoltenVK and SDL2.
 set(PORT_ROOT "${CMAKE_CURRENT_LIST_DIR}/..")
 
 file(GLOB IOS_GEN_SRC CONFIGURE_DEPENDS "${PORT_ROOT}/gen/*.c")
@@ -35,6 +35,9 @@ target_compile_options(OblivionRuntimeCore PRIVATE
   -Wno-everything
   $<$<COMPILE_LANGUAGE:C>:-std=gnu11>
 )
+
+add_subdirectory("${PORT_ROOT}/android/app/jni/dxvk" "${CMAKE_BINARY_DIR}/dxvk")
+target_link_libraries(OblivionRuntimeCore PRIVATE SDL2-static dxvk_d3d9)
 
 set_target_properties(OblivionRuntimeCore PROPERTIES
   POSITION_INDEPENDENT_CODE ON

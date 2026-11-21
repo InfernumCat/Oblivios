@@ -2,11 +2,21 @@
 # generated shader headers come from a desktop meson build (tools/make_android.py).
 if(APPLE)
     set(DXVK_ENV_PLATFORM_SOURCE src/util/platform/util_env_darwin.cpp)
+    set(DXVK_STRING_PLATFORM_SOURCE src/util/platform/util_string_darwin.cpp)
+    set(DXVK_PLATFORM_DEFINITIONS DXVK_PLATFORM_DARWIN)
+    set(DXVK_LIBRARY_TYPE STATIC)
+    set(DXVK_SDL_TARGET SDL2-static)
+    set(DXVK_VULKAN_TARGET MoltenVKHeaders)
 else()
     set(DXVK_ENV_PLATFORM_SOURCE src/util/platform/util_env_linux.cpp)
+    set(DXVK_STRING_PLATFORM_SOURCE src/util/platform/util_string_linux.cpp)
+    set(DXVK_PLATFORM_DEFINITIONS DXVK_PLATFORM_LINUX _FILE_OFFSET_BITS=64)
+    set(DXVK_LIBRARY_TYPE SHARED)
+    set(DXVK_SDL_TARGET SDL2)
+    set(DXVK_VULKAN_TARGET vulkan)
 endif()
 
-add_library(dxvk_d3d9 SHARED
+add_library(dxvk_d3d9 ${DXVK_LIBRARY_TYPE}
     src/d3d9/d3d9_adapter.cpp
     src/d3d9/d3d9_buffer.cpp
     src/d3d9/d3d9_common_buffer.cpp
@@ -111,7 +121,7 @@ add_library(dxvk_d3d9 SHARED
     src/util/platform/thread_native.cpp
     ${DXVK_ENV_PLATFORM_SOURCE}
     src/util/platform/util_luid_linux.cpp
-    src/util/platform/util_string_linux.cpp
+    ${DXVK_STRING_PLATFORM_SOURCE}
     src/util/sha1/sha1.c
     src/util/sha1/sha1_util.cpp
     src/util/sync/sync_recursive.cpp
@@ -132,7 +142,7 @@ target_include_directories(dxvk_d3d9 PRIVATE
     src/util src/dxvk src/d3d9 src/dxso src/wsi src/spirv src/vulkan ../sdlinc)
 target_include_directories(dxvk_d3d9 PUBLIC include/native/directx include/native/windows include/native)
 target_compile_definitions(dxvk_d3d9 PRIVATE NOMINMAX _WIN32_WINNT=0xa00 DXVK_NATIVE
-    DXVK_WSI_SDL2 DXVK_PLATFORM_LINUX _FILE_OFFSET_BITS=64)
+    DXVK_WSI_SDL2 ${DXVK_PLATFORM_DEFINITIONS})
 target_compile_options(dxvk_d3d9 PRIVATE -O2 "$<$<COMPILE_LANGUAGE:CXX>:SHELL:-include cstdint>" "$<$<COMPILE_LANGUAGE:CXX>:SHELL:-include cstring>"
     -Wno-deprecated-declarations -Wno-everything -fvisibility=default)
-target_link_libraries(dxvk_d3d9 PRIVATE SDL2 vulkan $<$<BOOL:${ANDROID}>:log>)
+target_link_libraries(dxvk_d3d9 PRIVATE ${DXVK_SDL_TARGET} ${DXVK_VULKAN_TARGET} $<$<BOOL:${ANDROID}>:log>)
