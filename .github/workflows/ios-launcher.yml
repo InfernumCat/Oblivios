@@ -65,7 +65,7 @@ jobs:
   simulator-build:
     needs: moltenvk-build
     runs-on: macos-15
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
         with:
@@ -91,6 +91,14 @@ jobs:
         run: |
           set -o pipefail
           cmake --build build/ios-simulator --config Debug --target OblivionRuntimeCore 2>&1 | tee runtime-build.log
+      - name: Configure iOS device targets
+        run: |
+          set -o pipefail
+          cmake -S ios -B build/ios-device -G Xcode -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_SYSROOT=iphoneos -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 2>&1 | tee device-configure.log
+      - name: Build full iOS app for device
+        run: |
+          set -o pipefail
+          cmake --build build/ios-device --config Release --target OblivionLauncher 2>&1 | tee device-build.log
       - name: Upload build logs on failure
         if: failure()
         uses: actions/upload-artifact@v4
@@ -100,6 +108,8 @@ jobs:
             configure.log
             launcher-build.log
             runtime-build.log
+            device-configure.log
+            device-build.log
           if-no-files-found: warn
           retention-days: 14
       - name: Create or update failure report
@@ -110,7 +120,7 @@ jobs:
             const runUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
             const title = `iOS CI failure: run ${context.runNumber}`;
             const body = [
-              'The iOS Simulator build failed.',
+              'The iOS Simulator or iOS device build failed.',
               '',
               `Run: ${runUrl}`,
               `Commit: ${context.sha}`,
