@@ -1,4 +1,5 @@
 #import <UIKit/UIKit.h>
+#define SDL_MAIN_HANDLED
 #include <SDL_main.h>
 #include <stdbool.h>
 #include <stdio.h>
@@ -62,3 +63,5 @@ int main(int argc, char *argv[]) {
         return SDL_UIKitRunApp(argc, argv, ios_launcher_main);
     }
 }
+
+[executed on device: пекарня (258fb288-5ab2-483c-915f-98c438d98744)]
