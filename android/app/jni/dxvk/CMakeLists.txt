@@ -1,5 +1,11 @@
 # dxvk-native D3D9 (native-1.9.2b, patched for mobile GPUs). Source list and
 # generated shader headers come from a desktop meson build (tools/make_android.py).
+if(APPLE)
+    set(DXVK_ENV_PLATFORM_SOURCE src/util/platform/util_env_darwin.cpp)
+else()
+    set(DXVK_ENV_PLATFORM_SOURCE src/util/platform/util_env_linux.cpp)
+endif()
+
 add_library(dxvk_d3d9 SHARED
     src/d3d9/d3d9_adapter.cpp
     src/d3d9/d3d9_buffer.cpp
@@ -103,7 +109,7 @@ add_library(dxvk_d3d9 SHARED
     src/util/log/log.cpp
     src/util/log/log_debug.cpp
     src/util/platform/thread_native.cpp
-    src/util/platform/util_env_linux.cpp
+    ${DXVK_ENV_PLATFORM_SOURCE}
     src/util/platform/util_luid_linux.cpp
     src/util/platform/util_string_linux.cpp
     src/util/sha1/sha1.c

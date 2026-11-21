@@ -10,6 +10,7 @@ on:
       - "gen/**"
       - "runtime/**"
       - "android/app/jni/SDL2/**"
+      - "android/app/jni/dxvk/**"
       - "third_party/MoltenVK/**"
       - ".gitmodules"
       - ".github/workflows/ios-launcher.yml"
