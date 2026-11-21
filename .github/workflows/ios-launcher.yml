@@ -1,0 +1,26 @@
+name: iOS launcher smoke build
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - ios-moltenvk-experiment
+    paths:
+      - "ios/**"
+      - "android/app/jni/SDL2/**"
+      - ".github/workflows/ios-launcher.yml"
+
+jobs:
+  simulator-build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure iOS Simulator target
+        run: |
+          cmake -S ios -B build/ios-simulator -G Xcode \
+            -DCMAKE_SYSTEM_NAME=iOS \
+            -DCMAKE_OSX_SYSROOT=iphonesimulator \
+            -DCMAKE_OSX_ARCHITECTURES=arm64 \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0
+      - name: Build launcher app
+        run: cmake --build build/ios-simulator --config Debug --target OblivionLauncher

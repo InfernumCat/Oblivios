@@ -1,0 +1,69 @@
+# iOS port scaffold
+
+## Source scaffolding added
+- `main.m` / `AppDelegate.h` / `AppDelegate.mm`: UIKit app entry and minimal launch screen; presents folder picker and calls the runtime entry after import.
+- `IOSBridge.h/.mm`: asynchronous Files folder picker, security-scoped access, copy selected folder into app-owned `Documents/Oblivion/Game`, callback with copied path, default save path `Documents/Oblivion/Save`.
+- `runtime/main.c`: under `LB_IOS`, exports `lb_runtime_main(argc, argv)` instead of defining the native process `main`, so the UIKit app can invoke the runtime with sandbox paths. Other platforms retain their existing `main`.
+- `runtime/platform_sdl.c`: iOS conditional requests fullscreen SDL Vulkan window, like Android.
+
+## Not integrated / not verified
+- These source files are not yet part of a build target. No Xcode project, iOS CMake toolchain, app bundle configuration, signing setup or CI workflow exists.
+- The folder copy is a prototype; no file validation, progress, robust cleanup/retry or large-directory error UI.
+- The app currently launches runtime from the picker callback. SDL/UIKit lifecycle, main-thread behavior and suspend/resume are unverified.
+- DXVK SDL WSI still contains Win32 `HWND`/`HMONITOR` assumptions; iOS window/surface handling must be adapted.
+- Vulkan/MoltenVK extension and feature compatibility has not been validated.
+- No iOS build or device test has been performed. Windows does not have Xcode/iOS SDK; compilation must happen on macOS.
+
+## Integration plan
+1. Build an iOS target with UIKit entry sources and compile runtime with `LB_IOS`.
+2. Connect the app lifecycle and folder-import result to the runtime; validate game files before launch.
+3. Configure SDL2/UIKit/Vulkan and MoltenVK for device and simulator.
+4. Adapt DXVK WSI/window/monitor code away from HWND/HMONITOR for iOS.
+5. Add lifecycle suspension/resume, touch/controller controls, save export and diagnostics.
+6. Build on macOS CI and test on a real iPhone.
+
+
+## Folder import safety revision (2026-11-21)
+- Import now copies into `Documents/Oblivion/Game.importing` first rather than deleting the active game directory before copying.
+- The staged copy is checked for `Oblivion.exe` and `Data/Oblivion.esm` before replacing `Game`.
+- Existing `Game` is moved to `Game.previous` during promotion and restored if promotion fails; the backup is removed only after successful promotion.
+- This reduces the risk of a failed or wrong-folder import destroying the previously imported game. It remains an uncompiled UIKit prototype; error details are not yet shown in the UI and import progress is not reported.
+
+
+## SDL UIKit lifecycle source audit (2026-11-21)
+
+The bundled SDL2 UIKit backend was inspected directly under `android/app/jni/SDL2/src/video/uikit` and `src/main/uikit`.
+
+- `SDL_uikitappdelegate.m` calls SDL's `forward_main` from `postFinishLaunch` on the UIKit launch path and enables SDL's iPhone event pump before that call. This is the SDL-supported app execution model.
+- `SDL_uikitevents.m` registers UIKit active/resign-active, background/foreground, terminate, and memory-warning notifications and forwards them to SDL application lifecycle handlers when SDL's event pump is enabled.
+- `SDL_uikitvideo.m` exposes UIKit Vulkan load/extension/surface functions; `SDL_uikitvulkan.m` is present in this checkout.
+- Therefore, blindly moving `lb_runtime_main` to a worker thread is **not** the next safe fix: UIKit calls and SDL UIKit event processing are main-thread-sensitive, and the current custom `UIApplicationMain` bypasses SDL's normal delegate/event-pump setup. First integrate the launcher with SDL's UIKit entry/delegate path, then determine how the picker can be presented before runtime while keeping the event pump active. This needs Apple-platform compilation/testing.
+
+No code was changed in SDL2 itself during this audit.
+
+
+## SDL entry-point alignment (2026-11-21)
+
+- `ios/main.m` now calls `SDL_UIKitRunApp(argc, argv, ios_launcher_main)` instead of creating a separate `UIApplicationMain` with `LBAppDelegate`. This aligns the entry point with SDL's bundled UIKit delegate/event-pump setup.
+- `ios_launcher_main` currently returns immediately; the asynchronous Files Picker/runtime handoff is intentionally **not** wired yet. `AppDelegate.h/.mm` remain an earlier prototype and are not the entry point used by this `main.m`.
+- This source-level change is not compiled on Windows. The exact SDL iOS target source list and picker/runtime callback integration remain to be established on an Apple toolchain.
+
+
+**Entry-point update:** `ios/main.m` now uses `SDL_UIKitRunApp(argc, argv, ios_launcher_main)`, SDL's UIKit entry API. The callback currently exits immediately; Files Picker and `lb_runtime_main` are not wired in. The earlier `LBAppDelegate` prototype remains present but is not selected by the current entry point.
+
+
+## Launcher-to-runtime integration attempt (2026-11-21)
+
+`ios/main.m` now presents the folder picker from `ios_launcher_main`, keeps the UIKit main run loop pumping while the picker is asynchronous, receives the imported path, creates `Documents/Oblivion/Save`, and calls `lb_runtime_main(3, argv)` with game and save paths. The callback is an Objective-C block, matching `IOSBridge.h`'s Objective-C typedef. The runtime is invoked on the main thread after picker completion; no worker-thread assumption is made.
+
+This is a source-level integration attempt only. It is not verified to compile or run: this Windows host has no iOS SDK/UIKit/Xcode, and the repository still lacks a completed iOS build target. Picker cancellation currently returns from the SDL app callback (so the app exits); retry UI and on-screen import errors remain unfinished. Vulkan/DXVK are not yet connected to this launcher.
+
+
+## iOS simulator smoke-build target (2026-11-21)
+
+- Added `ios/CMakeLists.txt` to build an iOS simulator **launcher-only** app bundle using the bundled SDL2 static library and UIKit/UniformTypeIdentifiers bridge sources.
+- Added `ios/Info.plist` with app bundle metadata and landscape orientations.
+- Added `.github/workflows/ios-launcher.yml`, which runs CMake/Xcode on `macos-15` for the arm64 simulator when manually dispatched or when relevant files change on `ios-moltenvk-experiment`.
+- `LB_IOS_LAUNCHER_ONLY` makes this smoke target intentionally stop after folder import. It does **not** link Oblivion runtime or DXVK/MoltenVK; the purpose is to get a first Apple-toolchain compile of SDL/UIKit and the picker bridge.
+
+This Windows host has no CMake executable in PATH, so the workflow cannot be locally configured or executed here. The first CI run will reveal any Xcode/CMake integration issues. This is a build scaffold, not a playable app.
