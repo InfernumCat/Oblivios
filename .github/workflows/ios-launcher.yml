@@ -27,6 +27,8 @@ jobs:
       - uses: actions/checkout@v4
         with:
           submodules: recursive
+      - name: Test CI diagnostics parser
+        run: python3 -m unittest discover -s ios -p 'test_ci_summarize_logs.py'
       - name: Fetch MoltenVK iOS dependencies
         run: |
           set -o pipefail
