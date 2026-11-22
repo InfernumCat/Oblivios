@@ -112,29 +112,35 @@ namespace dxvk::vk {
     std::vector<VkSurfaceFormatKHR> formats;
     std::vector<VkPresentModeKHR>   modes;
 
-    VkResult status;
-    
-    if ((status = m_vki->vkGetPhysicalDeviceSurfaceCapabilitiesKHR(
-        m_device.adapter, m_surface, &caps)) != VK_SUCCESS) {
-      if (status == VK_ERROR_SURFACE_LOST_KHR) {
-        // Recreate the surface and try again.
-        if (m_surface)
-          destroySurface();
-        if ((status = createSurface()) != VK_SUCCESS)
-          return status;
-        status = m_vki->vkGetPhysicalDeviceSurfaceCapabilitiesKHR(
-            m_device.adapter, m_surface, &caps);
-      }
-      if (status != VK_SUCCESS)
+    VkResult status = VK_SUCCESS;
+
+    // Surface loss can occur during any WSI query, not only capabilities.
+    // Retry the complete query set once after recreating the UIKit surface.
+    for (uint32_t attempt = 0; attempt < 2; attempt++) {
+      status = m_vki->vkGetPhysicalDeviceSurfaceCapabilitiesKHR(
+        m_device.adapter, m_surface, &caps);
+
+      if (status == VK_SUCCESS)
+        status = getSupportedFormats(formats, desc);
+
+      if (status == VK_SUCCESS)
+        status = getSupportedPresentModes(modes, desc);
+
+      if (status != VK_ERROR_SURFACE_LOST_KHR)
+        break;
+
+      if (attempt == 1)
+        return status;
+
+      if (m_surface)
+        destroySurface();
+
+      if ((status = createSurface()) != VK_SUCCESS)
         return status;
     }
 
-    if ((status = getSupportedFormats(formats, desc)) != VK_SUCCESS)
+    if (status != VK_SUCCESS)
       return status;
-
-    if ((status = getSupportedPresentModes(modes, desc)) != VK_SUCCESS)
-      return status;
-
     if (formats.empty()) {
       Logger::err("Presenter: Surface reports no supported formats");
       return VK_ERROR_FORMAT_NOT_SUPPORTED;
