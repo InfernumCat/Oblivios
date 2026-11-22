@@ -146,3 +146,5 @@ jobs:
             } else {
               await github.rest.issues.create({ owner: context.repo.owner, repo: context.repo.repo, title, body, labels: [label] });
             }
+
+# Trigger a full simulator and device build for the current iOS port.
