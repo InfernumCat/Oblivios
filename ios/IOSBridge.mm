@@ -62,7 +62,15 @@ static LBGameFolderPicker *gPicker;
 extern "C" void ios_present_game_folder_picker(ios_game_folder_callback callback) {
     gCallback = callback;
     dispatch_async(dispatch_get_main_queue(), ^{
-        UIWindow *window = UIApplication.sharedApplication.keyWindow;
+        UIWindow *window = nil;
+        for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+            if (scene.activationState != UISceneActivationStateForegroundActive ||
+                ![scene isKindOfClass:[UIWindowScene class]]) continue;
+            for (UIWindow *candidate in ((UIWindowScene *)scene).windows) {
+                if (candidate.isKeyWindow) { window = candidate; break; }
+            }
+            if (window) break;
+        }
         UIViewController *root = window.rootViewController;
         while (root.presentedViewController && !root.presentedViewController.isBeingDismissed) root = root.presentedViewController;
         if (!root) { if (gCallback) { ios_game_folder_callback cb=gCallback; gCallback=NULL; cb(NULL,0); } return; }
