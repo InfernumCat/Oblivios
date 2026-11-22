@@ -305,7 +305,7 @@ static _Unwind_Reason_Code bt_step(struct _Unwind_Context *ctx, void *arg) {
 }
 static void on_crash(int sig, siginfo_t *si, void *ucv) {
     ucontext_t *uc = ucv;
-    fprintf(stderr, "CRASH: signal %d code %d at address %p (thread %d)\n", sig, si->si_code, si->si_addr, gettid());
+    fprintf(stderr, "CRASH: signal %d code %d at address %p (thread %u)\n", sig, si->si_code, si->si_addr, rt_host_tid());
 #if defined(__aarch64__)
     uintptr_t pc = uc->uc_mcontext.pc, lr = uc->uc_mcontext.regs[30];
     fprintf(stderr, "  sp %llx\n", (unsigned long long)uc->uc_mcontext.sp);

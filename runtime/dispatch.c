@@ -73,7 +73,7 @@ static void wd_note(CPU *c, const char *name) {
     if (t_wd < 0) {
         t_wd = __atomic_fetch_add(&g_wd_n, 1, __ATOMIC_RELAXED);
         if (t_wd >= WD_MAX) t_wd = WD_MAX - 1;
-        g_wd[t_wd].tid = (uint32_t)gettid();
+        g_wd[t_wd].tid = rt_host_tid();
         g_wd[t_wd].th = pthread_self();
     }
     g_wd[t_wd].name = name;
@@ -106,7 +106,7 @@ static void wd_bt(int sig) {
     void *bt[48];
     int n = backtrace(bt, 48);
     char hdr[64];
-    int l = snprintf(hdr, sizeof hdr, "--- backtrace tid %d\n", (int)gettid());
+    int l = snprintf(hdr, sizeof hdr, "--- backtrace tid %u\n", rt_host_tid());
     write(2, hdr, l);
     backtrace_symbols_fd(bt, n, 2);
 }

@@ -82,7 +82,8 @@ jobs:
             -DCMAKE_SYSTEM_NAME=iOS \
             -DCMAKE_OSX_SYSROOT=iphonesimulator \
             -DCMAKE_OSX_ARCHITECTURES=arm64 \
-            -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 2>&1 | tee configure.log
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 \
+            -DOBLIVION_IOS_CI_STUBS=ON 2>&1 | tee configure.log
       - name: Build full iOS app with runtime, DXVK and MoltenVK
         run: |
           set -o pipefail
@@ -94,7 +95,7 @@ jobs:
       - name: Configure iOS device targets
         run: |
           set -o pipefail
-          cmake -S ios -B build/ios-device -G Xcode -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_SYSROOT=iphoneos -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 2>&1 | tee device-configure.log
+          cmake -S ios -B build/ios-device -G Xcode -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_SYSROOT=iphoneos -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 -DOBLIVION_IOS_CI_STUBS=ON 2>&1 | tee device-configure.log
       - name: Build full iOS app for device
         run: |
           set -o pipefail

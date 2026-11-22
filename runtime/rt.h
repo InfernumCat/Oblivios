@@ -6,6 +6,18 @@
 #include <stdlib.h>
 #include <stdbool.h>
 #include <pthread.h>
+#include <unistd.h>
+
+/* Linux/Android expose gettid(); Apple exposes pthread_threadid_np(). */
+static inline uint32_t rt_host_tid(void) {
+#if defined(__APPLE__)
+    uint64_t tid = 0;
+    if (pthread_threadid_np(NULL, &tid) != 0) return 0;
+    return (uint32_t)tid;
+#else
+    return (uint32_t)gettid();
+#endif
+}
 
 /* ---- guest memory layout ---- */
 #define GUEST_IMAGE_BASE   0x00400000u

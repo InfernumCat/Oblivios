@@ -6,6 +6,12 @@ file(GLOB IOS_GEN_SRC CONFIGURE_DEPENDS "${PORT_ROOT}/gen/*.c")
 file(GLOB IOS_RUNTIME_C_SRC CONFIGURE_DEPENDS "${PORT_ROOT}/runtime/*.c")
 file(GLOB IOS_RUNTIME_CXX_SRC CONFIGURE_DEPENDS "${PORT_ROOT}/runtime/*.cpp")
 
+option(OBLIVION_IOS_CI_STUBS "Use empty generated-game tables for CI compile/link smoke tests" OFF)
+if(OBLIVION_IOS_CI_STUBS AND NOT IOS_GEN_SRC)
+  list(APPEND IOS_RUNTIME_C_SRC "${CMAKE_CURRENT_LIST_DIR}/ci_generated_stubs.c")
+  message(WARNING "No generated game sources found: CI stubs are enabled. This build is NOT playable.")
+endif()
+
 add_library(OblivionRuntimeCore STATIC
   ${IOS_GEN_SRC}
   ${IOS_RUNTIME_C_SRC}
