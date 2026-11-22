@@ -100,6 +100,9 @@ jobs:
         run: |
           set -o pipefail
           cmake --build build/ios-device --config Release --target OblivionLauncher 2>&1 | tee device-build.log
+      - name: Parse compiler and linker errors
+        if: failure()
+        run: python3 ios/ci_summarize_logs.py
       - name: Upload build logs on failure
         if: failure()
         uses: actions/upload-artifact@v4
@@ -111,6 +114,7 @@ jobs:
             runtime-build.log
             device-configure.log
             device-build.log
+            ci-diagnostics.txt
           if-no-files-found: warn
           retention-days: 14
       - name: Create or update failure report
@@ -127,7 +131,11 @@ jobs:
               `Commit: ${context.sha}`,
               `Branch: ${context.ref}`,
               '',
-              'Build logs are attached as an Actions artifact. Review the first compiler error.',
+              'Build logs and parsed diagnostics are attached as an Actions artifact.',
+              '',
+              '### Parsed diagnostics',
+              '',
+              (require('fs').existsSync('ci-diagnostics.txt') ? require('fs').readFileSync('ci-diagnostics.txt', 'utf8') : 'Diagnostic parser did not produce a report.'),
               '',
               'This report is automatically generated; it does not modify source code.'
             ].join('\n');
