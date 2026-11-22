@@ -135,6 +135,26 @@ namespace dxvk::vk {
     if ((status = getSupportedPresentModes(modes, desc)) != VK_SUCCESS)
       return status;
 
+    if (formats.empty()) {
+      Logger::err("Presenter: Surface reports no supported formats");
+      return VK_ERROR_FORMAT_NOT_SUPPORTED;
+    }
+
+    if (modes.empty()) {
+      Logger::err("Presenter: Surface reports no supported present modes");
+      return VK_ERROR_INITIALIZATION_FAILED;
+    }
+
+    const VkImageUsageFlags requiredUsage =
+        VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+
+    if ((caps.supportedUsageFlags & requiredUsage) != requiredUsage) {
+      Logger::err(str::format(
+        "Presenter: Surface does not support required swapchain image usage flags: ",
+        requiredUsage, " (supported: ", caps.supportedUsageFlags, ")"));
+      return VK_ERROR_FEATURE_NOT_PRESENT;
+    }
+
     // Select actual swap chain properties and create swap chain
     m_info.format       = pickFormat(formats.size(), formats.data(), desc.numFormats, desc.formats);
     m_info.presentMode  = pickPresentMode(modes.size(), modes.data(), desc.numPresentModes, desc.presentModes);
@@ -167,8 +187,15 @@ namespace dxvk::vk {
     swapInfo.imageSharingMode       = VK_SHARING_MODE_EXCLUSIVE;
     swapInfo.queueFamilyIndexCount  = 0;
     swapInfo.pQueueFamilyIndices    = nullptr;
-    swapInfo.preTransform           = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
+    swapInfo.preTransform           = (caps.supportedTransforms & VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR)
+      ? VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR
+      : caps.currentTransform;
     swapInfo.compositeAlpha         = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
+    if (!(caps.supportedCompositeAlpha & swapInfo.compositeAlpha)) {
+      // Opaque is preferred, but some surfaces only expose another mode.
+      swapInfo.compositeAlpha = VkCompositeAlphaFlagBitsKHR(
+        caps.supportedCompositeAlpha & (~caps.supportedCompositeAlpha + 1));
+    }
     swapInfo.presentMode            = m_info.presentMode;
     swapInfo.clipped                = VK_TRUE;
     swapInfo.oldSwapchain           = VK_NULL_HANDLE;
