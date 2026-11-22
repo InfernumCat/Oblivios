@@ -1,0 +1,73 @@
+workflows:
+  ios-port-validation:
+    name: OBLIVION iOS port validation
+    instance_type: mac_mini_m2
+    max_build_duration: 120
+    environment:
+      xcode: latest
+    triggering:
+      events:
+        - push
+        - pull_request
+      branch_patterns:
+        - pattern: ios-moltenvk-experiment
+          include: true
+          source: true
+      cancel_previous_builds: true
+    scripts:
+      - name: Checkout MoltenVK submodule
+        script: |
+          set -euo pipefail
+          git submodule update --init --recursive
+          git submodule status
+      - name: Fetch MoltenVK iOS dependencies
+        script: |
+          set -o pipefail
+          cd third_party/MoltenVK
+          ./fetchDependencies --ios --iossim 2>&1 | tee "$CM_BUILD_DIR/moltenvk-dependencies.log"
+      - name: Build MoltenVK for iOS device
+        script: |
+          set -o pipefail
+          cd third_party/MoltenVK
+          make ios 2>&1 | tee "$CM_BUILD_DIR/moltenvk-ios.log"
+      - name: Build MoltenVK for iOS Simulator
+        script: |
+          set -o pipefail
+          cd third_party/MoltenVK
+          make iossim 2>&1 | tee "$CM_BUILD_DIR/moltenvk-iossim.log"
+      - name: Configure iOS Simulator
+        script: |
+          set -o pipefail
+          cmake -S ios -B build/ios-simulator -G Xcode \
+            -DCMAKE_SYSTEM_NAME=iOS \
+            -DCMAKE_OSX_SYSROOT=iphonesimulator \
+            -DCMAKE_OSX_ARCHITECTURES=arm64 \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 \
+            -DOBLIVION_IOS_CI_STUBS=ON 2>&1 | tee configure-simulator.log
+      - name: Build iOS Simulator launcher and runtime
+        script: |
+          set -o pipefail
+          cmake --build build/ios-simulator --config Debug --target OblivionLauncher 2>&1 | tee launcher-simulator.log
+          cmake --build build/ios-simulator --config Debug --target OblivionRuntimeCore 2>&1 | tee runtime-simulator.log
+      - name: Configure iOS device
+        script: |
+          set -o pipefail
+          cmake -S ios -B build/ios-device -G Xcode \
+            -DCMAKE_SYSTEM_NAME=iOS \
+            -DCMAKE_OSX_SYSROOT=iphoneos \
+            -DCMAKE_OSX_ARCHITECTURES=arm64 \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 \
+            -DOBLIVION_IOS_CI_STUBS=ON 2>&1 | tee configure-device.log
+      - name: Build iOS device launcher
+        script: |
+          set -o pipefail
+          cmake --build build/ios-device --config Release --target OblivionLauncher 2>&1 | tee launcher-device.log
+      - name: Collect diagnostics if a step fails
+        script: |
+          python3 ios/ci_summarize_logs.py || true
+    artifacts:
+      - build/ios-simulator/**/*.app
+      - build/ios-device/**/*.app
+      - third_party/MoltenVK/Package/Release/MoltenVK/**
+      - '*.log'
+      - ci-diagnostics.txt
