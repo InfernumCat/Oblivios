@@ -57,17 +57,20 @@ workflows:
             -DCMAKE_OSX_SYSROOT=iphoneos \
             -DCMAKE_OSX_ARCHITECTURES=arm64 \
             -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 \
-            -DOBLIVION_IOS_CI_STUBS=ON 2>&1 | tee configure-device.log
+            -DOBLIVION_IOS_CI_STUBS=ON 2>&1 | tee device-configure.log
       - name: Build iOS device launcher
         script: |
           set -o pipefail
           cmake --build build/ios-device --config Release --target OblivionLauncher 2>&1 | tee launcher-device.log
-      - name: Collect diagnostics if a step fails
-        script: |
-          python3 ios/ci_summarize_logs.py || true
     artifacts:
       - build/ios-simulator/**/*.app
       - build/ios-device/**/*.app
       - third_party/MoltenVK/Package/Release/MoltenVK/**
       - '*.log'
       - ci-diagnostics.txt
+      - ci-diagnostics-summary.md
+    publishing:
+      scripts:
+        - name: Collect compiler and linker diagnostics
+          script: |
+            python3 ios/ci_summarize_logs.py

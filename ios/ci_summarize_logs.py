@@ -4,7 +4,7 @@ from pathlib import Path
 import os
 import re
 
-LOGS = ["moltenvk-dependencies.log", "moltenvk-ios.log", "moltenvk-iossim.log", "configure.log", "launcher-build.log", "runtime-build.log", "device-configure.log", "device-build.log"]
+LOGS = ["moltenvk-dependencies.log", "moltenvk-ios.log", "moltenvk-iossim.log", "configure.log", "launcher-build.log", "runtime-build.log", "device-configure.log", "device-build.log", "configure-simulator.log", "launcher-simulator.log", "runtime-simulator.log", "launcher-device.log"]
 PATTERNS = [
     re.compile(r"(?:^|\s)(?:fatal error:|error:|CMake Error|FAILED:|undefined symbols?\s*:|ld: error:|clang: error:)", re.I),
     re.compile(r"\b(?:FAILURE|FAILED|BUILD FAILED)\b", re.I),
