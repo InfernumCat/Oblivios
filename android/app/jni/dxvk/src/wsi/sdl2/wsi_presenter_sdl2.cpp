@@ -40,10 +40,17 @@ namespace dxvk::wsi {
     }
 #endif
     SDL_Window* window = fromHwnd(hWindow);
-
-    return SDL_Vulkan_CreateSurface(window, vki->instance(), pSurface)
-         ? VK_SUCCESS
-         : VK_ERROR_OUT_OF_HOST_MEMORY;
+    fprintf(stderr, "iOS WSI: createSurface hwnd=%p window=%p\n", hWindow, window);
+    if (!window) {
+      fprintf(stderr, "iOS WSI: SDL window null\n");
+      return VK_ERROR_SURFACE_LOST_KHR;
+    }
+    VkResult result = SDL_Vulkan_CreateSurface(window, vki->instance(), pSurface)
+      ? VK_SUCCESS : VK_ERROR_INITIALIZATION_FAILED;
+    fprintf(stderr, "iOS WSI: SDL_Vulkan_CreateSurface result=%d surface=%p\n", result, *pSurface);
+    if (result != VK_SUCCESS)
+      fprintf(stderr, "iOS WSI SDL error: %s\n", SDL_GetError());
+    return result;
   }
 
 }

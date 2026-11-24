@@ -1,4 +1,4 @@
-/* Host entry: maps guest memory, loads LEGOBatman.exe's sections and runs
+﻿/* Host entry: maps guest memory, loads LEGOBatman.exe's sections and runs
  * the recompiled entry point. The exe itself is read from the user's game
  * directory at runtime; nothing from it is embedded in the build. */
 #define _GNU_SOURCE
@@ -14,6 +14,11 @@
 #include <fcntl.h>
 #include <dirent.h>
 #include <errno.h>
+#ifdef LB_IOS
+#include <signal.h>
+#include <execinfo.h>
+#include <unistd.h>
+#endif
 #include <sys/stat.h>
 #ifdef __ANDROID__
 #include <SDL2/SDL.h>
@@ -278,6 +283,17 @@ static void install_crash_handler(void) {
     sigaction(SIGBUS, &sa, NULL);
     sigaction(SIGFPE, &sa, NULL);
 }
+#elif defined(LB_IOS)
+#include <signal.h>
+#include <execinfo.h>
+static void ios_crash_handler(int sig) {
+    fprintf(stderr, "IOS CRASH: signal=%d\n", sig);
+    void *frames[64]; int n=backtrace(frames,64); backtrace_symbols_fd(frames,n,2); fflush(stderr); _exit(128+sig);
+}
+static void install_crash_handler(void) {
+    struct sigaction sa; memset(&sa,0,sizeof sa); sa.sa_handler=ios_crash_handler; sigemptyset(&sa.sa_mask); sa.sa_flags=SA_RESETHAND;
+    int sigs[]={SIGSEGV,SIGBUS,SIGFPE,SIGILL,SIGABRT}; for(unsigned i=0;i<sizeof sigs/sizeof sigs[0];i++) sigaction(sigs[i],&sa,NULL);
+}
 #elif defined(__ANDROID__)
 #include <signal.h>
 #include <dlfcn.h>
@@ -474,7 +490,11 @@ int lb_runtime_main(int argc, char **argv) {
 #else
 int main(int argc, char **argv) {
 #endif
+#ifdef LB_IOS
+    /* Redirect first, then install handlers so crash reports land in the persistent log. */
+#else
     install_crash_handler();
+#endif
     const char *env = getenv("LB_LOG");
     if (env) g_log_level = atoi(env);
 #ifdef __ANDROID__
@@ -514,26 +534,36 @@ int main(int argc, char **argv) {
         char logp[1100];
         mkdir(g_save_dir, 0777);
         snprintf(logp, sizeof logp, "%s/log.txt", g_save_dir);
-        if (freopen(logp, "w", stderr))
-            setvbuf(stderr, NULL, _IOLBF, 0);
+        FILE *logfp = freopen(logp, "w", stderr);
+        if (logfp) setvbuf(stderr, NULL, _IONBF, 0);
+        fprintf(stderr, "RUNTIME LOG OPEN path=%s result=%s errno=%d\n", logp, logfp?"OK":"FAILED", errno); fflush(stderr);
+        install_crash_handler();
+        fprintf(stderr, "RUNTIME: ENTER argc=%d\n", argc); fflush(stderr);
         if (!env) g_log_level = 1;
     }
 #endif
+    fprintf(stderr, "RUNTIME: game_dir=%s save_dir=%s\n", g_game_dir, g_save_dir); fflush(stderr);
+    fprintf(stderr, "RUNTIME: MMAP BEGIN size=4294967296 flags=PRIVATE|ANON|NORESERVE\n"); fflush(stderr);
     MEM = mmap(NULL, 1ull << 32, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+    fprintf(stderr, "RUNTIME: MMAP RESULT ptr=%p errno=%d\n", MEM, errno); fflush(stderr);
     if (MEM == MAP_FAILED) rt_fatal("cannot reserve guest address space");
     /* keep the null page inaccessible to catch null derefs */
-    mprotect(MEM, 0x10000, PROT_NONE);
-    rt_init_shims();
-    { extern void rt_watchdog_start(void); rt_watchdog_start(); }
+    fprintf(stderr, "RUNTIME: MPROTECT NULL GUARD BEGIN\n"); fflush(stderr); int mpResult=mprotect(MEM, 0x10000, PROT_NONE); fprintf(stderr, "RUNTIME: MPROTECT NULL GUARD result=%d errno=%d\n",mpResult,errno); fflush(stderr);
+    fprintf(stderr, "RUNTIME: SHIMS INIT BEGIN\n"); fflush(stderr); rt_init_shims(); fprintf(stderr, "RUNTIME: SHIMS INIT OK\n"); fflush(stderr);
+    { extern void rt_watchdog_start(void); fprintf(stderr,"RUNTIME: WATCHDOG START BEGIN\n");fflush(stderr);rt_watchdog_start();fprintf(stderr,"RUNTIME: WATCHDOG START OK\n");fflush(stderr); }
     /* dxvk writes its pipeline state cache to the working directory; keep the game folder clean */
     if (!getenv("DXVK_STATE_CACHE_PATH")) setenv("DXVK_STATE_CACHE_PATH", g_save_dir, 1);
     /* 0.2.6: no compile status HUD (as in 0.1.5); DXVK_HUD=portstatus enables it. */
+    fprintf(stderr, "RUNTIME: CHECK GAME DIR BEGIN\n"); fflush(stderr);
     check_game_dir();
+    fprintf(stderr, "RUNTIME: CHECK GAME DIR OK\n"); fflush(stderr);
 #ifdef GAME_MARVEL
     { extern void port_restore_defaults(void); port_restore_defaults(); }
 #endif
     extern void platform_init(void);
+    fprintf(stderr, "RUNTIME: PLATFORM INIT BEGIN\n"); fflush(stderr);
     platform_init();
+    fprintf(stderr, "RUNTIME: PLATFORM INIT OK\n"); fflush(stderr);
 #ifdef GAME_SKYRIM
     {
         extern void skyrim_seed_prefs(int, int);
@@ -552,30 +582,41 @@ int main(int argc, char **argv) {
         oblivion_seed_prefs(w, h);
     }
 #endif
+    fprintf(stderr, "RUNTIME: CPU INIT BEGIN\n"); fflush(stderr);
     CPU *c = rt_new_cpu();
-    rt_thread_init(c);
-    { extern void prof_start(void); prof_start(); }
+    fprintf(stderr, "RUNTIME: CPU INIT OK\n"); fflush(stderr);
+    fprintf(stderr, "RUNTIME: THREAD INIT BEGIN\n"); fflush(stderr); rt_thread_init(c); fprintf(stderr, "RUNTIME: THREAD INIT OK\n"); fflush(stderr);
+    fprintf(stderr, "RUNTIME: PROFILER START BEGIN\n"); fflush(stderr); { extern void prof_start(void); prof_start(); } fprintf(stderr, "RUNTIME: PROFILER START OK\n"); fflush(stderr);
     if (argc > 4 && !strcmp(argv[3], "--bink-test")) return bink_test(c, argv[4], argc > 5 ? argv[5] : ".");
     /* DLLs first so the exe's imports bind to their exports */
     extern const char *const g_dll_modules[];
     extern const uint32_t g_dll_bases[];
     uint32_t dll_entries[8];
     int ndll = 0;
-    for (; g_dll_modules[ndll]; ndll++)
-        dll_entries[ndll] = load_pe(g_dll_modules[ndll], g_dll_bases[ndll], g_dll_modules[ndll]);
-    load_pe(GAME_EXE, 0, GAME_EXE);
+    fprintf(stderr, "RUNTIME: DLL LOAD BEGIN\n"); fflush(stderr);
+    for (; g_dll_modules[ndll]; ndll++) { fprintf(stderr,"RUNTIME: DLL LOAD %d BEGIN name=%s base=%08x\n",ndll,g_dll_modules[ndll],g_dll_bases[ndll]); fflush(stderr); dll_entries[ndll] = load_pe(g_dll_modules[ndll], g_dll_bases[ndll], g_dll_modules[ndll]); fprintf(stderr,"RUNTIME: DLL LOAD %d OK entry=%08x\n",ndll,dll_entries[ndll]); fflush(stderr); }
+    fprintf(stderr, "RUNTIME: DLL LOAD OK count=%d\n", ndll); fflush(stderr);
+    fprintf(stderr,"RUNTIME: EXE LOAD BEGIN name=%s\n",GAME_EXE);fflush(stderr); load_pe(GAME_EXE, 0, GAME_EXE);
+    fprintf(stderr, "RUNTIME: EXE LOAD OK entry=%08x\n", g_entry); fflush(stderr);
     extern void touch_setup_guest(void);
-    touch_setup_guest();
-    { extern void hud_screen_setup_guest(void); hud_screen_setup_guest(); }
+    fprintf(stderr,"RUNTIME: TOUCH SETUP BEGIN\n");fflush(stderr); touch_setup_guest(); fprintf(stderr,"RUNTIME: TOUCH SETUP OK\n");fflush(stderr);
+    { extern void hud_screen_setup_guest(void); fprintf(stderr,"RUNTIME: HUD SETUP BEGIN\n");fflush(stderr);hud_screen_setup_guest();fprintf(stderr,"RUNTIME: HUD SETUP OK\n");fflush(stderr); }
     for (int i = 0; i < ndll; i++) {
         uint32_t args[3] = {g_dll_bases[i], 1, 0};
+        fprintf(stderr,"RUNTIME: DLLMAIN CALL BEGIN name=%s entry=%08x\n",g_dll_modules[i],dll_entries[i]);fflush(stderr);
         if (dll_entries[i] && !rt_invoke(c, dll_entries[i], 3, args))
             rt_fatal("DllMain of %s failed", g_dll_modules[i]);
+        fprintf(stderr,"RUNTIME: DLLMAIN CALL OK name=%s\n",g_dll_modules[i]);fflush(stderr);
     }
     /* push a return address that ends the process when main returns */
     c->r[4] -= 4;
     M32(c->r[4]) = 0;
+    fprintf(stderr, "RUNTIME: GAME ENTRY CALL\n"); fflush(stderr);
     rt_call(c, g_entry);
+    fprintf(stderr, "RUNTIME: GAME ENTRY RETURNED eax=%u\n", c->r[0]); fflush(stderr);
     LOG("entry returned eax=%u", c->r[0]);
     return (int)c->r[0];
 }
+
+
+

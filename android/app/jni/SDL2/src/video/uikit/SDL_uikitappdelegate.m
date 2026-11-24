@@ -30,6 +30,7 @@
 #import "SDL_uikitappdelegate.h"
 #import "SDL_uikitmodes.h"
 #import "SDL_uikitwindow.h"
+extern void LBSetStageFromSDL(const char *stage);
 
 #include "../../events/SDL_events_c.h"
 
@@ -384,13 +385,19 @@ static UIImage *SDL_LoadLaunchImageNamed(NSString *name, int screenh)
 
 - (void)postFinishLaunch
 {
+    NSLog(@"[OblivionLifecycle] postFinishLaunch ENTER; connected scenes=%lu", (unsigned long)[UIApplication sharedApplication].connectedScenes.count);
+    LBSetStageFromSDL("SDL postFinishLaunch ENTERED");
     /* Hide the launch screen the next time the run loop is run. SDL apps will
      * have a chance to load resources while the launch screen is still up. */
     [self performSelector:@selector(hideLaunchScreen) withObject:nil afterDelay:0.0];
 
     /* run the user's application, passing argc and argv */
     SDL_iPhoneSetEventPump(SDL_TRUE);
+    LBSetStageFromSDL("SDL CALLING FORWARD MAIN");
+    NSLog(@"[OblivionLifecycle] calling forward_main");
     exit_status = forward_main(forward_argc, forward_argv);
+    NSLog(@"[OblivionLifecycle] forward_main returned %d", exit_status);
+    LBSetStageFromSDL("SDL FORWARD MAIN RETURNED");
     SDL_iPhoneSetEventPump(SDL_FALSE);
 
     if (launchWindow) {
@@ -406,6 +413,8 @@ static UIImage *SDL_LoadLaunchImageNamed(NSString *name, int screenh)
 
 - (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)launchOptions
 {
+    NSLog(@"[OblivionLifecycle] SDL didFinishLaunching; connected scenes=%lu", (unsigned long)application.connectedScenes.count);
+    LBSetStageFromSDL("SDL didFinishLaunching invoked");
     NSBundle *bundle = [NSBundle mainBundle];
 
 #ifdef SDL_IPHONE_LAUNCHSCREEN
@@ -442,7 +451,22 @@ static UIImage *SDL_LoadLaunchImageNamed(NSString *name, int screenh)
     }
 
     if (vc.view) {
-        launchWindow = [[UIWindow alloc] initWithFrame:[UIScreen mainScreen].bounds];
+        UIWindowScene *activeWindowScene = nil;
+        if (@available(iOS 13.0, *)) {
+            for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+                if ([scene isKindOfClass:[UIWindowScene class]] && scene.activationState == UISceneActivationStateForegroundActive) {
+                    activeWindowScene = (UIWindowScene *)scene;
+                    break;
+                }
+            }
+        }
+        if (activeWindowScene) {
+            launchWindow = [[UIWindow alloc] initWithWindowScene:activeWindowScene];
+            NSLog(@"[OblivionLifecycle] launch window attached to active UIWindowScene");
+        } else {
+            launchWindow = [[UIWindow alloc] initWithFrame:[UIScreen mainScreen].bounds];
+            NSLog(@"[OblivionLifecycle] WARNING launch window fallback: no active UIWindowScene");
+        }
 
         /* We don't want the launch window immediately hidden when a real SDL
          * window is shown - we fade it out ourselves when we're ready. */
@@ -464,6 +488,9 @@ static UIImage *SDL_LoadLaunchImageNamed(NSString *name, int screenh)
                         SDL_IdleTimerDisabledChanged, NULL);
 
     SDL_SetMainReady();
+    NSLog(@"[OblivionLifecycle] scheduling postFinishLaunch");
+    LBSetStageFromSDL("SDL scheduling postFinishLaunch");
+    LBSetStageFromSDL("SDL DID FINISH LAUNCH: SCHEDULING MAIN");
     [self performSelector:@selector(postFinishLaunch) withObject:nil afterDelay:0.0];
 
     return YES;
@@ -524,3 +551,5 @@ static UIImage *SDL_LoadLaunchImageNamed(NSString *name, int screenh)
 #endif /* SDL_VIDEO_DRIVER_UIKIT */
 
 /* vi: set ts=4 sw=4 expandtab: */
+
+

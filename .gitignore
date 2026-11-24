@@ -28,3 +28,10 @@ android/app/.cxx/
 android/local.properties
 tools/__pycache__/
 desktop/build/
+
+# Local iPhone diagnostic logs and portable host tools (may contain private device data)
+/logs/
+/tools/libimobiledevice/
+
+# Local PlumeImpactor/Impactor binary
+/tools/impactor/

@@ -45,7 +45,7 @@ workflows:
             -DCMAKE_OSX_SYSROOT=iphonesimulator \
             -DCMAKE_OSX_ARCHITECTURES=arm64 \
             -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 \
-            -DOBLIVION_IOS_CI_STUBS=ON 2>&1 | tee configure-simulator.log
+            -DOBLIVION_IOS_CI_STUBS=OFF 2>&1 | tee configure-simulator.log
       - name: Build iOS Simulator launcher and runtime
         script: |
           set -o pipefail
@@ -59,14 +59,36 @@ workflows:
             -DCMAKE_OSX_SYSROOT=iphoneos \
             -DCMAKE_OSX_ARCHITECTURES=arm64 \
             -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 \
-            -DOBLIVION_IOS_CI_STUBS=ON 2>&1 | tee device-configure.log
+            -DOBLIVION_IOS_CI_STUBS=OFF 2>&1 | tee device-configure.log
       - name: Build iOS device launcher
         script: |
           set -o pipefail
           cmake --build build/ios-device --config Release --target OblivionLauncher 2>&1 | tee launcher-device.log
+      - name: Package and validate unsigned iOS IPA
+        script: |
+          set -euo pipefail
+          APP_PATH="$(find "$CM_BUILD_DIR/build/ios-device" -type d -name 'OblivionLauncher.app' -print -quit)"
+          test -n "$APP_PATH"
+          test -x "$APP_PATH/OblivionLauncher"
+          plutil -lint "$APP_PATH/Info.plist"
+          /usr/bin/lipo -verify_arch arm64 "$APP_PATH/OblivionLauncher"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP_PATH/Info.plist")" = "com.oblivion.port"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$APP_PATH/Info.plist")" = "6"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :UIFileSharingEnabled' "$APP_PATH/Info.plist")" = "true"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :LSSupportsOpeningDocumentsInPlace' "$APP_PATH/Info.plist")" = "true"
+          test ! -e "$APP_PATH/embedded.mobileprovision"
+          rm -rf "$CM_BUILD_DIR/ipa-package"
+          mkdir -p "$CM_BUILD_DIR/ipa-package/Payload"
+          ditto "$APP_PATH" "$CM_BUILD_DIR/ipa-package/Payload/OblivionLauncher.app"
+          cd "$CM_BUILD_DIR/ipa-package"
+          ditto -c -k --sequesterRsrc --keepParent Payload "$CM_BUILD_DIR/OblivionLauncher-unsigned.ipa"
+          unzip -t "$CM_BUILD_DIR/OblivionLauncher-unsigned.ipa"
+          unzip -Z1 "$CM_BUILD_DIR/OblivionLauncher-unsigned.ipa" | grep -Fx 'Payload/OblivionLauncher.app/Info.plist'
+          shasum -a 256 "$CM_BUILD_DIR/OblivionLauncher-unsigned.ipa"
     artifacts:
       - build/ios-simulator/**/*.app
       - build/ios-device/**/*.app
+      - OblivionLauncher-unsigned.ipa
       - third_party/MoltenVK/Package/Release/MoltenVK/**
       - '*.log'
       - ci-diagnostics.txt

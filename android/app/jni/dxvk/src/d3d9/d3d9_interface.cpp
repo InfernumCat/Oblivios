@@ -335,10 +335,13 @@ namespace dxvk {
     if (adapter == nullptr)
       return D3DERR_INVALIDCALL;
 
+    Logger::info(str::format("iOS D3D9: CreateDeviceEx adapter={} hwnd={} behavior={:#x} pp={} size={}x{} windowed={} count={} format={}", Adapter, hFocusWindow, BehaviorFlags, pPresentationParameters, pPresentationParameters->BackBufferWidth, pPresentationParameters->BackBufferHeight, pPresentationParameters->Windowed, pPresentationParameters->BackBufferCount, pPresentationParameters->BackBufferFormat));
     auto dxvkAdapter = adapter->GetDXVKAdapter();
 
     try {
+      Logger::info("iOS D3D9: createDevice Vulkan begin");
       auto dxvkDevice = dxvkAdapter->createDevice(m_instance, D3D9DeviceEx::GetDeviceFeatures(dxvkAdapter));
+      Logger::info("iOS D3D9: createDevice Vulkan OK");
 
       auto* device = new D3D9DeviceEx(
         this,
@@ -348,7 +351,9 @@ namespace dxvk {
         BehaviorFlags,
         dxvkDevice);
 
+      Logger::info("iOS D3D9: InitialReset begin");
       HRESULT hr = device->InitialReset(pPresentationParameters, pFullscreenDisplayMode);
+      Logger::info(str::format("iOS D3D9: InitialReset result={:#x}", hr));
 
       if (FAILED(hr))
         return hr;

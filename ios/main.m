@@ -8,28 +8,167 @@
 
 extern int lb_runtime_main(int argc, char **argv);
 
+static UIWindow *gDebugWindow;
+static UILabel *gDebugLabel;
+
+static NSString *LBDocumentsPath(void) {
+    return [NSHomeDirectory() stringByAppendingPathComponent:@"Documents"];
+}
+
+static NSString *LBOblivionPath(void) {
+    return [LBDocumentsPath() stringByAppendingPathComponent:@"Oblivion"];
+}
+
+static NSString *LBLogsPath(void) {
+    return [LBOblivionPath() stringByAppendingPathComponent:@"Logs"];
+}
+
+static BOOL LBEnsureAppDirectories(void) {
+    NSFileManager *fm = NSFileManager.defaultManager;
+    NSArray<NSString *> *paths = @[
+        LBDocumentsPath(),
+        LBOblivionPath(),
+        [LBOblivionPath() stringByAppendingPathComponent:@"Save"],
+        LBLogsPath()
+    ];
+    BOOL allOK = YES;
+    for (NSString *path in paths) {
+        NSError *error = nil;
+        BOOL isDirectory = NO;
+        if (![fm fileExistsAtPath:path isDirectory:&isDirectory] || !isDirectory) {
+            if (![fm createDirectoryAtPath:path withIntermediateDirectories:YES attributes:nil error:&error]) {
+                allOK = NO;
+                NSLog(@"[OblivionStorage] CREATE FAILED path=%@ error=%@", path, error.localizedDescription ?: @"unknown");
+            }
+        }
+    }
+    return allOK;
+}
+
+static void LBStartupLog(NSString *message) {
+    LBEnsureAppDirectories();
+    NSLog(@"[OblivionStartup] %@", message);
+    NSString *path = [LBLogsPath() stringByAppendingPathComponent:@"oblivion-startup.log"];
+    NSString *line = [NSString stringWithFormat:@"%@ %@\n", [NSDate date], message];
+    NSData *data = [line dataUsingEncoding:NSUTF8StringEncoding];
+    NSFileHandle *fh = [NSFileHandle fileHandleForWritingAtPath:path];
+    if (!fh) {
+        [[NSFileManager defaultManager] createFileAtPath:path contents:nil attributes:nil];
+        fh = [NSFileHandle fileHandleForWritingAtPath:path];
+    }
+    if (fh) {
+        [fh seekToEndOfFile];
+        [fh writeData:data];
+        [fh synchronizeFile];
+        [fh closeFile];
+    } else {
+        NSLog(@"[OblivionStorage] Cannot open startup log at %@", path);
+    }
+}
+
+static void LBSetStage(NSString *stage) {
+    LBStartupLog([NSString stringWithFormat:@"STAGE: %@", stage]);
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (gDebugLabel) gDebugLabel.text = stage;
+    });
+}
+
+void LBSetStageFromSDL(const char *stage) {
+    LBSetStage(stage ? [NSString stringWithUTF8String:stage] : @"SDL STAGE NULL");
+}
+
+@interface OblivionSceneDelegate : UIResponder <UIWindowSceneDelegate>
+@property(nonatomic, strong) UIWindow *window;
+@end
+
+@implementation OblivionSceneDelegate
+- (void)scene:(UIScene *)scene
+ willConnectToSession:(UISceneSession *)session
+      options:(UISceneConnectionOptions *)options {
+    (void)session;
+    (void)options;
+    if (![scene isKindOfClass:UIWindowScene.class]) return;
+
+    self.window = [[UIWindow alloc] initWithWindowScene:(UIWindowScene *)scene];
+    UIViewController *vc = [UIViewController new];
+    vc.view.backgroundColor = [UIColor colorWithRed:0.06 green:0.07 blue:0.09 alpha:1.0];
+
+    UILabel *label = [UILabel new];
+    label.numberOfLines = 0;
+    label.textAlignment = NSTextAlignmentCenter;
+    label.textColor = UIColor.whiteColor;
+    label.font = [UIFont monospacedSystemFontOfSize:17 weight:UIFontWeightMedium];
+    label.text = @"OBLIVION iOS\nSTARTING";
+    label.translatesAutoresizingMaskIntoConstraints = NO;
+    [vc.view addSubview:label];
+    [NSLayoutConstraint activateConstraints:@[
+        [label.centerXAnchor constraintEqualToAnchor:vc.view.centerXAnchor],
+        [label.centerYAnchor constraintEqualToAnchor:vc.view.centerYAnchor],
+        [label.leadingAnchor constraintGreaterThanOrEqualToAnchor:vc.view.leadingAnchor constant:24],
+        [label.trailingAnchor constraintLessThanOrEqualToAnchor:vc.view.trailingAnchor constant:-24]
+    ]];
+
+    self.window.rootViewController = vc;
+    self.window.backgroundColor = vc.view.backgroundColor;
+    [self.window makeKeyAndVisible];
+    gDebugWindow = self.window;
+    gDebugLabel = label;
+    LBSetStage(@"SCENE CONNECTED");
+}
+
+- (void)sceneDidBecomeActive:(UIScene *)scene {
+    (void)scene;
+    LBSetStage(@"SCENE ACTIVE");
+}
+
+- (void)sceneWillResignActive:(UIScene *)scene {
+    (void)scene;
+    LBStartupLog(@"SCENE RESIGN ACTIVE");
+}
+
+- (void)sceneDidDisconnect:(UIScene *)scene {
+    (void)scene;
+    LBStartupLog(@"SCENE DISCONNECTED");
+    self.window = nil;
+}
+@end
+
 static volatile bool g_importFinished = false;
 static volatile bool g_importSucceeded = false;
 static char g_importedGamePath[4096];
 
-/* Runs inside SDL's UIKit delegate while SDL's iOS event pump is enabled. */
+static BOOL LBValidGameFolder(NSString *path) {
+    NSFileManager *fm = NSFileManager.defaultManager;
+    NSString *exe = [path stringByAppendingPathComponent:@"Oblivion.exe"];
+    NSString *esm = [path stringByAppendingPathComponent:@"Data/Oblivion.esm"];
+    BOOL hasExe = [fm fileExistsAtPath:exe];
+    BOOL hasEsm = [fm fileExistsAtPath:esm];
+    LBStartupLog([NSString stringWithFormat:@"VALIDATE GAME FOLDER exe=%@ esm=%@",
+                  hasExe ? @"YES" : @"NO", hasEsm ? @"YES" : @"NO"]);
+    return hasExe && hasEsm;
+}
+
 int ios_launcher_main(int argc, char *argv[]) {
     (void)argc;
     (void)argv;
+    LBEnsureAppDirectories();
+    LBSetStage(@"SDL FORWARDED MAIN ENTERED");
+
     g_importFinished = false;
     g_importSucceeded = false;
     g_importedGamePath[0] = '\0';
 
+    /* Always show the picker in this recovery build. */
+    LBSetStage(@"PRESENTING GAME FOLDER PICKER");
     ios_present_game_folder_picker(^(const char *path, int success) {
         g_importSucceeded = success && path != NULL;
         if (g_importSucceeded) {
-            snprintf(g_importedGamePath, sizeof g_importedGamePath, "%s", path);
+            snprintf(g_importedGamePath, sizeof(g_importedGamePath), "%s", path);
         }
         g_importFinished = true;
+        LBSetStage(g_importSucceeded ? @"FOLDER IMPORT SUCCEEDED" : @"FOLDER PICKER CANCELLED/FAILED");
     });
 
-    /* Keep UIKit's main run loop alive while the asynchronous picker is open.
-       Do not block with a semaphore: picker completion is main-thread based. */
     while (!g_importFinished) {
         @autoreleasepool {
             [[NSRunLoop mainRunLoop] runMode:NSDefaultRunLoopMode
@@ -38,23 +177,56 @@ int ios_launcher_main(int argc, char *argv[]) {
     }
 
     if (!g_importSucceeded) {
-        NSLog(@"Oblivion folder import cancelled or failed; launcher exits.");
+        LBSetStage(@"NO GAME FOLDER: WAITING FOR NEXT LAUNCH");
         return 0;
     }
 
-    NSString *savePath = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/Oblivion/Save"];
-    [[NSFileManager defaultManager] createDirectoryAtPath:savePath
-                             withIntermediateDirectories:YES
-                                              attributes:nil
-                                                   error:nil];
-    char savePathUtf8[4096];
-    [savePath getCString:savePathUtf8 maxLength:sizeof savePathUtf8 encoding:NSUTF8StringEncoding];
-    char *runtimeArgv[] = { (char *)"Oblivion", g_importedGamePath, savePathUtf8, NULL };
-    return lb_runtime_main(3, runtimeArgv);
+    NSString *gamePath = [NSString stringWithUTF8String:g_importedGamePath];
+    if (!LBValidGameFolder(gamePath)) {
+        LBSetStage(@"GAME FOLDER VALIDATION FAILED");
+        return 1;
+    }
+    [NSUserDefaults.standardUserDefaults setObject:gamePath forKey:@"LBImportedOblivionPath"];
+    [NSUserDefaults.standardUserDefaults synchronize];
+
+    LBEnsureAppDirectories();
+    NSString *savePath = [[LBOblivionPath() stringByAppendingPathComponent:@"Save"] copy];
+    NSError *saveError = nil;
+    BOOL saveOK = [[NSFileManager defaultManager] createDirectoryAtPath:savePath
+                                            withIntermediateDirectories:YES
+                                                             attributes:nil
+                                                                  error:&saveError];
+    LBStartupLog([NSString stringWithFormat:@"SAVE DIRECTORY path=%@ ok=%@ error=%@",
+                  savePath, saveOK ? @"YES" : @"NO", saveError.localizedDescription ?: @"none"]);
+
+    char savePathUtf8[4096] = {0};
+    [savePath getCString:savePathUtf8 maxLength:sizeof(savePathUtf8) encoding:NSUTF8StringEncoding];
+    char *runtimeArgv[] = {(char *)"Oblivion", g_importedGamePath, savePathUtf8, NULL};
+
+    LBSetStage(@"ENTERING PORTED GAME RUNTIME");
+    NSString *runtimeLog = [LBLogsPath() stringByAppendingPathComponent:@"oblivion-runtime.log"];
+    FILE *runtimeLogFile = freopen(runtimeLog.fileSystemRepresentation, "a", stderr);
+    if (runtimeLogFile) {
+        setvbuf(stderr, NULL, _IONBF, 0);
+        fprintf(stderr, "\n=== IOS RUNTIME BOOT %s ===\n", [[NSDate date] description].UTF8String);
+        fprintf(stderr, "RUNTIME START argc=3\nGAME=%s\nSAVE=%s\n", runtimeArgv[1], runtimeArgv[2]);
+        fflush(stderr);
+    } else {
+        LBStartupLog([NSString stringWithFormat:@"RUNTIME LOG OPEN FAILED path=%@", runtimeLog]);
+    }
+
+    int result = lb_runtime_main(3, runtimeArgv);
+    if (runtimeLogFile) fprintf(stderr, "RUNTIME RETURNED: %d\n", result);
+    LBSetStage([NSString stringWithFormat:@"RUNTIME RETURNED: %d", result]);
+    return result;
 }
 
 int main(int argc, char *argv[]) {
     @autoreleasepool {
+        BOOL storageOK = LBEnsureAppDirectories();
+        LBStartupLog([NSString stringWithFormat:@"PROCESS START; storage bootstrap=%@",
+                      storageOK ? @"OK" : @"PARTIAL FAILURE"]);
+        LBStartupLog([NSString stringWithFormat:@"APP CONTAINER=%@", NSHomeDirectory()]);
         return SDL_UIKitRunApp(argc, argv, ios_launcher_main);
     }
 }

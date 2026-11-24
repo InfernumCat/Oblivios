@@ -1,4 +1,4 @@
-#include "../wsi_mode.h"
+﻿#include "../wsi_mode.h"
 
 #include "wsi_helpers_sdl2.h"
 
@@ -54,19 +54,42 @@ namespace dxvk::wsi {
   bool getCurrentDisplayMode(
           HMONITOR         hMonitor,
           WsiMode*         pMode) {
-    const int32_t displayId    = fromHmonitor(hMonitor);
+    const int32_t displayId = fromHmonitor(hMonitor);
 
     if (!isDisplayValid(displayId))
       return false;
 
     SDL_DisplayMode mode = { };
-    if (SDL_GetCurrentDisplayMode(displayId, &mode) != 0) {
-      Logger::err(str::format("SDL_GetCurrentDisplayMode: ", SDL_GetError()));
-      return false;
+    int modeResult = SDL_GetCurrentDisplayMode(displayId, &mode);
+    Logger::info(str::format("iOS display mode current result=", modeResult,
+      " size=", mode.w, "x", mode.h, " refresh=", mode.refresh_rate));
+
+    /* UIKit may report a zero-sized current mode during app startup. */
+    if (modeResult != 0 || mode.w <= 0 || mode.h <= 0) {
+      SDL_DisplayMode desktop = { };
+      int desktopResult = SDL_GetDesktopDisplayMode(displayId, &desktop);
+      Logger::info(str::format("iOS display mode desktop result=", desktopResult,
+        " size=", desktop.w, "x", desktop.h, " refresh=", desktop.refresh_rate));
+      if (desktopResult == 0 && desktop.w > 0 && desktop.h > 0) {
+        mode = desktop;
+      } else {
+        SDL_Rect bounds = { };
+        if (SDL_GetDisplayBounds(displayId, &bounds) == 0 && bounds.w > 0 && bounds.h > 0) {
+          mode.w = bounds.w;
+          mode.h = bounds.h;
+          mode.refresh_rate = 60;
+          mode.format = SDL_PIXELFORMAT_RGB888;
+          Logger::info(str::format("iOS display bounds fallback=", mode.w, "x", mode.h));
+        } else {
+          Logger::err(str::format("iOS display mode unavailable: ", SDL_GetError()));
+          return false;
+        }
+      }
     }
 
     convertMode(mode, pMode);
-
+    Logger::info(str::format("iOS display mode selected=", pMode->width, "x", pMode->height,
+      " refresh=", pMode->refreshRate.numerator, "/", pMode->refreshRate.denominator));
     return true;
   }
 
