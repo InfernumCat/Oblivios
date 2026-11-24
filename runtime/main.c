@@ -17,6 +17,7 @@
 #ifdef LB_IOS
 #include <signal.h>
 #include <execinfo.h>
+#include <sys/ucontext.h>
 #include <unistd.h>
 #endif
 #include <sys/stat.h>
@@ -286,13 +287,70 @@ static void install_crash_handler(void) {
 #elif defined(LB_IOS)
 #include <signal.h>
 #include <execinfo.h>
-static void ios_crash_handler(int sig) {
-    fprintf(stderr, "IOS CRASH: signal=%d\n", sig);
-    void *frames[64]; int n=backtrace(frames,64); backtrace_symbols_fd(frames,n,2); fflush(stderr); _exit(128+sig);
+#include <sys/ucontext.h>
+
+/* On Apple ARM64, capture the host fault context and the emulated x86 CPU/TEB. */
+static void ios_crash_handler(int sig, siginfo_t *si, void *uctx) {
+    ucontext_t *uc = (ucontext_t *)uctx;
+    fprintf(stderr, "\n=== IOS CRASH DIAGNOSTICS ===\n");
+    fprintf(stderr, "signal=%d code=%d fault_address=%p host_tid=%u\n",
+            sig, si ? si->si_code : 0, si ? si->si_addr : NULL, rt_host_tid());
+
+#if defined(__aarch64__) && defined(__APPLE__)
+    if (uc && uc->uc_mcontext) {
+        const __uint64_t *x = uc->uc_mcontext->__ss.__x;
+        fprintf(stderr, "HOST ARM64 pc=%016llx lr=%016llx fp=%016llx sp=%016llx cpsr=%08x\n",
+                (unsigned long long)uc->uc_mcontext->__ss.__pc,
+                (unsigned long long)uc->uc_mcontext->__ss.__lr,
+                (unsigned long long)uc->uc_mcontext->__ss.__fp,
+                (unsigned long long)uc->uc_mcontext->__ss.__sp,
+                uc->uc_mcontext->__ss.__cpsr);
+        for (int r = 0; r < 29; r += 4) {
+            fprintf(stderr, "  x%-2d %016llx %016llx %016llx %016llx\n", r,
+                    (unsigned long long)x[r],
+                    (unsigned long long)x[r + 1 < 29 ? r + 1 : 28],
+                    (unsigned long long)x[r + 2 < 29 ? r + 2 : 28],
+                    (unsigned long long)x[r + 3 < 29 ? r + 3 : 28]);
+        }
+    }
+#else
+    fprintf(stderr, "host_context=%p (register dump unavailable for this architecture)\n", uctx);
+#endif
+
+    CPU *guest = rt_current_cpu();
+    if (guest) {
+        fprintf(stderr, "GUEST CPU=%p thread=%p fs_base=0x%08x regs eax=%08x ecx=%08x edx=%08x ebx=%08x esp=%08x ebp=%08x esi=%08x edi=%08x\n",
+                (void *)guest, guest->thread, guest->fs_base,
+                guest->r[0], guest->r[1], guest->r[2], guest->r[3],
+                guest->r[4], guest->r[5], guest->r[6], guest->r[7]);
+        if (MEM && guest->fs_base <= 0xFFFFFFCCu) {
+            uint32_t teb = guest->fs_base;
+            fprintf(stderr, "GUEST TEB self=%08x pid=%08x tid=%08x tls_array=%08x peb=%08x last_error=%08x\n",
+                    M32(teb + 0x18), M32(teb + 0x20), M32(teb + 0x24),
+                    M32(teb + 0x2C), M32(teb + 0x30), M32(teb + 0x34));
+        } else {
+            fprintf(stderr, "GUEST TEB unavailable (MEM=%p fs_base=0x%08x)\n", (void *)MEM, guest->fs_base);
+        }
+    } else {
+        fprintf(stderr, "GUEST CPU unavailable on crashing host thread\n");
+    }
+
+    void *frames[64];
+    int n = backtrace(frames, 64);
+    fprintf(stderr, "HOST BACKTRACE:\n");
+    backtrace_symbols_fd(frames, n, 2);
+    fflush(stderr);
+    _exit(128 + sig);
 }
 static void install_crash_handler(void) {
-    struct sigaction sa; memset(&sa,0,sizeof sa); sa.sa_handler=ios_crash_handler; sigemptyset(&sa.sa_mask); sa.sa_flags=SA_RESETHAND;
-    int sigs[]={SIGSEGV,SIGBUS,SIGFPE,SIGILL,SIGABRT}; for(unsigned i=0;i<sizeof sigs/sizeof sigs[0];i++) sigaction(sigs[i],&sa,NULL);
+    struct sigaction sa;
+    memset(&sa, 0, sizeof sa);
+    sa.sa_sigaction = ios_crash_handler;
+    sigemptyset(&sa.sa_mask);
+    sa.sa_flags = SA_SIGINFO | SA_RESETHAND;
+    int sigs[] = {SIGSEGV, SIGBUS, SIGFPE, SIGILL, SIGABRT};
+    for (unsigned i = 0; i < sizeof sigs / sizeof sigs[0]; i++)
+        sigaction(sigs[i], &sa, NULL);
 }
 #elif defined(__ANDROID__)
 #include <signal.h>
