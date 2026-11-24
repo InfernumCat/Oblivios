@@ -44,10 +44,10 @@ C:\Users\danil\Downloads\Oblivion_Android_iOS
 
 Git:
 - Branch: ios-moltenvk-experiment
-- HEAD: 35ebcd635ad84c16ecef11d6933ae1ebbe8d1458
-- HEAD subject: Improve iOS CI diagnostics and parser tests
+- HEAD: a8203b7 (Prepare iOS storage recovery and unsigned IPA pipeline)
+- HEAD subject: Prepare iOS storage recovery and unsigned IPA pipeline
 
-На момент проверки рабочее дерево НЕ чистое. Изменены:
+На момент проверки HEAD синхронизирован с origin. Основные изменения iOS/SDL/DXVK/runtime и storage recovery закоммичены; локальные резервные копии .bak*/.diagbak остаются вне Git и не удаляются. Изменены в коммите:
 - android/app/jni/SDL2/src/video/uikit/SDL_uikitappdelegate.m
 - android/app/jni/SDL2/src/video/uikit/SDL_uikitwindow.m
 - android/app/jni/dxvk/src/d3d9/d3d9_interface.cpp
