@@ -135,9 +135,18 @@ void bc_forget(void *obj) {
 void B_IDirect3D9_CheckDeviceFormat(CPU *c) {
     auto *d3d = (IDirect3D9 *)com_host(ARG(0));
     uint32_t check = ARG(6);
-    if (is_dxt(check) && ARG(4) == 0 && bc_emulating(d3d)) RET(D3D_OK, 7);
-    RET(d3d->CheckDeviceFormat(ARG(1), (D3DDEVTYPE)ARG(2), (D3DFORMAT)ARG(3), ARG(4),
-                               (D3DRESOURCETYPE)ARG(5), (D3DFORMAT)check), 7);
+    if (is_dxt(check) && ARG(4) == 0 && bc_emulating(d3d)) {
+#if defined(__IPHONEOS__)
+        LOG("IOS_D3D CheckDeviceFormat adapter=%u devtype=%u adapterfmt=%08x usage=%08x type=%u checkfmt=%08x -> emulated OK", ARG(1), ARG(2), ARG(3), ARG(4), ARG(5), check);
+#endif
+        RET(D3D_OK, 7);
+    }
+    HRESULT hr = d3d->CheckDeviceFormat(ARG(1), (D3DDEVTYPE)ARG(2), (D3DFORMAT)ARG(3), ARG(4),
+                                        (D3DRESOURCETYPE)ARG(5), (D3DFORMAT)check);
+#if defined(__IPHONEOS__)
+    LOG("IOS_D3D CheckDeviceFormat adapter=%u devtype=%u adapterfmt=%08x usage=%08x type=%u checkfmt=%08x -> %08x", ARG(1), ARG(2), ARG(3), ARG(4), ARG(5), check, (uint32_t)hr);
+#endif
+    RET((uint32_t)hr, 7);
 }
 
 // Logs every failed creation and the first texture of each format/pool/usage,

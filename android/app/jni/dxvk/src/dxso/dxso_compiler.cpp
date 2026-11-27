@@ -704,9 +704,19 @@ namespace dxvk {
       bool            depth,
       bool            implicit) {
       // Setup our combines sampler.
-      DxsoSamplerInfo& sampler = !depth
-        ? m_samplers[idx].color[type]
-        : m_samplers[idx].depth[type];
+      DxsoSamplerInfo& colorSampler = m_samplers[idx].color[type];
+      DxsoSamplerInfo& depthSampler = m_samplers[idx].depth[type];
+      DxsoSamplerInfo& sampler = depth ? depthSampler : colorSampler;
+      DxsoSamplerInfo& otherSampler = depth ? colorSampler : depthSampler;
+
+      // D3D9 color and comparison sampling are mutually exclusive paths selected
+      // by a specialization constant, but both refer to the same Vulkan descriptor.
+      // Share one SPIR-V image variable with Depth=2 (unknown) so Metal sees only
+      // one texture/sampler argument instead of two aliased arguments at index 0.
+      if (otherSampler.varId != 0) {
+        sampler = otherSampler;
+        return;
+      }
 
       spv::Dim dimensionality;
 
@@ -737,7 +747,7 @@ namespace dxvk {
 
       sampler.imageTypeId = m_module.defImageType(
         m_module.defFloatType(32),
-        dimensionality, depth ? 1 : 0, 0, 0, 1,
+        dimensionality, 2, 0, 0, 1,
         spv::ImageFormatUnknown);
 
       sampler.typeId = m_module.defSampledImageType(sampler.imageTypeId);
@@ -752,6 +762,9 @@ namespace dxvk {
 
       m_module.decorateDescriptorSet(sampler.varId, 0);
       m_module.decorateBinding      (sampler.varId, bindingId);
+
+      // Alias the alternate color/depth path to the same descriptor variable.
+      otherSampler = sampler;
     };
 
     const uint32_t binding = computeResourceSlotId(m_programInfo.type(),

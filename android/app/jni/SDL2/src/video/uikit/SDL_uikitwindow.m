@@ -481,6 +481,12 @@ NSUInteger UIKit_GetSupportedOrientations(SDL_Window * window)
         if ((validOrientations & orientationMask) == 0) {
             orientationMask = validOrientations;
         }
+#if defined(__IPHONEOS__)
+        NSLog(@"[OblivionOrientation] hint=%@ valid=0x%lx mask=0x%lx requested=%dx%d",
+              hint ? [NSString stringWithUTF8String:hint] : @"<nil>",
+              (unsigned long)validOrientations, (unsigned long)orientationMask,
+              window->windowed.w, window->windowed.h);
+#endif
     }
 
     return orientationMask;

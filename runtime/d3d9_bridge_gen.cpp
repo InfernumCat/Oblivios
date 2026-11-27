@@ -15,6 +15,9 @@ static void B_IDirect3D9_GetAdapterCount(CPU *c) {
     IDirect3D9 *self = (IDirect3D9 *)com_host(ARG(0));
     if (g_d3d_trace) d3d_trace(c, "IDirect3D9::GetAdapterCount", 0);
     auto r = bridge_call(self, &IDirect3D9::GetAdapterCount);
+#if defined(__IPHONEOS__)
+    LOG("IOS_D3D GetAdapterCount -> %u", (unsigned)r);
+#endif
     RET((uint32_t)r, 1);
 }
 
@@ -22,6 +25,9 @@ static void B_IDirect3D9_CheckDeviceType(CPU *c) {
     IDirect3D9 *self = (IDirect3D9 *)com_host(ARG(0));
     if (g_d3d_trace) d3d_trace(c, "IDirect3D9::CheckDeviceType", 5);
     auto r = bridge_call(self, &IDirect3D9::CheckDeviceType, ARG(1), ARG(2), ARG(3), ARG(4), ARG(5));
+#if defined(__IPHONEOS__)
+    LOG("IOS_D3D CheckDeviceType adapter=%u devtype=%u display=%08x backbuffer=%08x windowed=%u -> %08x", ARG(1), ARG(2), ARG(3), ARG(4), ARG(5), (uint32_t)r);
+#endif
     RET((uint32_t)r, 6);
 }
 
@@ -50,6 +56,9 @@ static void B_IDirect3D9_GetDeviceCaps(CPU *c) {
     IDirect3D9 *self = (IDirect3D9 *)com_host(ARG(0));
     if (g_d3d_trace) d3d_trace(c, "IDirect3D9::GetDeviceCaps", 3);
     auto r = bridge_call(self, &IDirect3D9::GetDeviceCaps, ARG(1), ARG(2), GPTR(ARG(3)));
+#if defined(__IPHONEOS__)
+    LOG("IOS_D3D GetDeviceCaps adapter=%u devtype=%u caps=%08x -> %08x", ARG(1), ARG(2), ARG(3), (uint32_t)r);
+#endif
     RET((uint32_t)r, 4);
 }
 

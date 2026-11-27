@@ -56,7 +56,7 @@ const uint32_t G_ASPECT = 0x94C070, G_ASPECT_MENU = 0xAD7294, ASPECT_FROM_RES = 
 bool available() {
     if (!g_decided) {
         g_decided = true;
-#ifdef __ANDROID__
+#if defined(__ANDROID__) || defined(__APPLE__)
         g_available = true;
 #else
         const char *e = getenv("LB_TOUCH");
@@ -68,7 +68,7 @@ bool available() {
 
 bool enabled() {
 #ifdef GAME_OBLIVION
-    return false;  /* no on-screen controls: the pad / a keyboard is used */
+    return g_touch_on;  /* iOS touch overlay: left stick/buttons + right-side trackpad */
 #endif
     if (!available()) return false;
     // The game loads and resets its own VSync value; ours always wins, and only
@@ -737,6 +737,9 @@ extern "C" void f_524860(CPU *c) {
 
 #endif
 extern "C" void touch_setup_guest(void) {
+#if defined(GAME_OBLIVION) && defined(__APPLE__)
+    g_touch_on = true;  // enabled by default on iPhone; touch.cfg can override it
+#endif
 #ifdef GAME_MARVEL
     load_cfg_marvel();
     return;

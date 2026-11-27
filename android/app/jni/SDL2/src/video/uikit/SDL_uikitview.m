@@ -143,6 +143,38 @@ extern int SDL_AppleTVRemoteOpenedAsJoystick;
          * might happen after the current dimensions are queried, so we force a
          * layout now to immediately update the bounds. */
         [data.uiwindow layoutIfNeeded];
+
+        /* On iOS 16+, changing the root view controller's supported
+         * orientations does not necessarily rotate an already-active scene.
+         * Explicitly request the landscape geometry selected by SDL's hint. */
+        if (@available(iOS 16.0, *)) {
+            UIWindowScene *scene = data.uiwindow.windowScene;
+            if (scene) {
+                NSUInteger mask = UIKit_GetSupportedOrientations(window);
+                UIWindowSceneGeometryPreferencesIOS *preferences =
+                    [[UIWindowSceneGeometryPreferencesIOS alloc] initWithInterfaceOrientations:mask];
+                [data.viewcontroller setNeedsUpdateOfSupportedInterfaceOrientations];
+                [scene requestGeometryUpdateWithPreferences:preferences errorHandler:^(NSError *error) {
+                    NSLog(@"[OblivionOrientation] geometry request failed: %@", error);
+                }];
+                CGSize actualBounds = data.uiwindow.bounds.size;
+                NSLog(@"[OblivionOrientation] geometry requested mask=0x%lx current=%ld bounds=%.0fx%.0f SDL-before=%dx%d",
+                      (unsigned long)mask, (long)scene.effectiveGeometry.interfaceOrientation,
+                      actualBounds.width, actualBounds.height, window->w, window->h);
+                /* The scene can already be landscape while SDL still holds the
+                 * portrait dimensions from its initial view layout. Keep SDL's
+                 * logical window size in sync before the game queries D3D9. */
+                if (actualBounds.width > actualBounds.height && window->w < window->h) {
+                    int orientedWidth = (int)actualBounds.width;
+                    int orientedHeight = (int)actualBounds.height;
+                    window->windowed.w = orientedWidth;
+                    window->windowed.h = orientedHeight;
+                    SDL_SendWindowEvent(window, SDL_WINDOWEVENT_RESIZED, orientedWidth, orientedHeight);
+                    NSLog(@"[OblivionOrientation] SDL landscape size forced %dx%d (now %dx%d)",
+                          orientedWidth, orientedHeight, window->w, window->h);
+                }
+            }
+        }
     }
 
     sdlwindow = window;

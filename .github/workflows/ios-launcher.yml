@@ -38,12 +38,12 @@ jobs:
         run: |
           set -o pipefail
           cd third_party/MoltenVK
-          make ios 2>&1 | tee ../../moltenvk-ios.log
+          make ios MVK_USE_CEREAL=1 2>&1 | tee ../../moltenvk-ios.log
       - name: Build MoltenVK for iOS Simulator
         run: |
           set -o pipefail
           cd third_party/MoltenVK
-          make iossim 2>&1 | tee ../../moltenvk-iossim.log
+          make iossim MVK_USE_CEREAL=1 2>&1 | tee ../../moltenvk-iossim.log
       - name: Parse MoltenVK build errors
         if: failure()
         run: python3 ios/ci_summarize_logs.py

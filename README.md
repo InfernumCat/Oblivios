@@ -61,3 +61,7 @@ TODO: List
 
 ## Legal
 The Elder Scrolls, Oblivion, Bethesda and all related names and assets belong to their respective owners. This project is not affiliated with or endorsed by them. Do not redistribute anything produced from the game or game files. Third-party code keeps its own licenses: SDL2 (zlib) in `android/app/jni/SDL2`, dxvk-native (zlib) in `android/app/jni/dxvk`.
+
+## iOS port work (experimental)
+
+The iOS port has its own current workflow and status. AI agents/developers continuing that work must start with [AGENT_HANDOFF.md](AGENT_HANDOFF.md), then read [PORT_IOS_INVESTIGATION.md](PORT_IOS_INVESTIGATION.md) and [IOS_WINDOWS_BUILD.md](IOS_WINDOWS_BUILD.md). The iOS device logging workflow is documented in [tools/README-iphone-logging.md](tools/README-iphone-logging.md). These documents contain the current local Windows ARM64 build route, unsigned IPA/self-signing constraints, diagnostic collection boundaries, and latest SIGBUS investigation. The Android `build_windows.bat` instructions above are not the iOS build procedure.

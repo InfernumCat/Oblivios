@@ -13,6 +13,12 @@ static void load_key_script(void);
 
 void platform_init(void) {
     SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "0");
+#if defined(__IPHONEOS__)
+    /* Keep UIKit/SDL in the landscape orientation declared by Info.plist.
+     * Without this hint, SDL may retain the panel's portrait orientation
+     * even though the app bundle advertises landscape-only support. */
+    SDL_SetHintWithPriority(SDL_HINT_ORIENTATIONS, "LandscapeLeft LandscapeRight", SDL_HINT_OVERRIDE);
+#endif
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_GAMECONTROLLER | SDL_INIT_EVENTS) != 0)
         rt_fatal("SDL_Init: %s", SDL_GetError());
     int w = 1280, h = 720;
@@ -21,13 +27,34 @@ void platform_init(void) {
 #if defined(__ANDROID__) || defined(__IPHONEOS__)
     flags |= SDL_WINDOW_FULLSCREEN;
     SDL_DisplayMode dm;
-    if (SDL_GetDesktopDisplayMode(0, &dm) == 0) { w = dm.w; h = dm.h; }
+    if (SDL_GetDesktopDisplayMode(0, &dm) == 0) {
+        w = dm.w;
+        h = dm.h;
+#if defined(__IPHONEOS__)
+        /* UIKit is locked to landscape, but the panel's desktop mode can
+         * still be reported in its native portrait orientation. Create the
+         * SDL fullscreen window in landscape from the outset; rotating the
+         * UIKit view later does not reliably update SDL's logical window. */
+        if (h > w) {
+            int swap = w;
+            w = h;
+            h = swap;
+        }
+#endif
+    }
 #endif
     g_window = SDL_CreateWindow(GAME_TITLE, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, w, h, flags);
     if (!g_window) rt_fatal("SDL_CreateWindow: %s", SDL_GetError());
+    /* UIKit may rotate the SDL window to the app's supported orientation.
+     * SDL_GetDesktopDisplayMode can still report the panel's native portrait
+     * dimensions, so the requested w/h above are not necessarily the actual
+     * guest display size. Query the created window after UIKit has normalized
+     * its orientation before exposing GetSystemMetrics to the game. */
+    SDL_GetWindowSize(g_window, &w, &h);
+    if (w <= 0 || h <= 0) rt_fatal("SDL window has invalid drawable size %dx%d", w, h);
     extern void user32_set_screen(int, int);
     user32_set_screen(w, h);
-    LOG("platform: window %dx%d", w, h);
+    LOG("platform: window %dx%d (actual SDL window)", w, h);
     load_key_script();
 }
 

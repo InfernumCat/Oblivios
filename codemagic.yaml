@@ -31,12 +31,12 @@ workflows:
         script: |
           set -o pipefail
           cd third_party/MoltenVK
-          make ios 2>&1 | tee "$CM_BUILD_DIR/moltenvk-ios.log"
+          make ios MVK_USE_CEREAL=1 2>&1 | tee "$CM_BUILD_DIR/moltenvk-ios.log"
       - name: Build MoltenVK for iOS Simulator
         script: |
           set -o pipefail
           cd third_party/MoltenVK
-          make iossim 2>&1 | tee "$CM_BUILD_DIR/moltenvk-iossim.log"
+          make iossim MVK_USE_CEREAL=1 2>&1 | tee "$CM_BUILD_DIR/moltenvk-iossim.log"
       - name: Configure iOS Simulator
         script: |
           set -o pipefail

@@ -23,6 +23,7 @@ add_subdirectory("${SDL_ROOT}" "${CMAKE_BINARY_DIR}/SDL2")
 add_executable(OblivionLauncher MACOSX_BUNDLE
   main.m
   IOSBridge.mm
+  native/LBMetalProbe.mm
 )
 target_include_directories(OblivionLauncher PRIVATE
   "${SDL_ROOT}/include"

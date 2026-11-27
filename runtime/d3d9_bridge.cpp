@@ -210,6 +210,9 @@ void B_IDirect3D9_GetAdapterIdentifier(CPU *c) {
     if (g_d3d_trace) d3d_trace(c, "IDirect3D9::GetAdapterIdentifier", 3);
     auto *id = (D3DADAPTER_IDENTIFIER9 *)GPTR(ARG(3));
     HRESULT hr = d3d->GetAdapterIdentifier(ARG(1), ARG(2), id);
+#if defined(__IPHONEOS__)
+    LOG("IOS_D3D GetAdapterIdentifier adapter=%u flags=%08x -> %08x vendor=%04x device=%04x", ARG(1), ARG(2), (uint32_t)hr, SUCCEEDED(hr) && id ? (unsigned)id->VendorId : 0u, SUCCEEDED(hr) && id ? (unsigned)id->DeviceId : 0u);
+#endif
     const char *v = gpu_vendor_choice();
     if (SUCCEEDED(hr) && id && strcmp(v, "keep")) {
         uint32_t ven = 0x8086, dev = 0x5912;                     // Intel HD 630
@@ -298,17 +301,32 @@ extern "C" void bridge_view_rect(float *x0, float *y0, float *x1, float *y1) {
     *y0 = (float)r.top / wh; *y1 = (float)r.bottom / wh;
 }
 
-void B_IDirect3D9_GetAdapterModeCount(CPU *c) { RET(mode_count(), 3); }
+void B_IDirect3D9_GetAdapterModeCount(CPU *c) {
+    uint32_t n = mode_count();
+#if defined(__IPHONEOS__)
+    LOG("IOS_D3D GetAdapterModeCount adapter=%u format=%08x -> %u", ARG(1), ARG(2), n);
+#endif
+    RET(n, 3);
+}
 void B_IDirect3D9_EnumAdapterModes(CPU *c) {
     /* (this, adapter, format, mode, D3DDISPLAYMODE *) */
     uint32_t i = ARG(3), p = ARG(4);
-    if (i >= mode_count()) RET(D3DERR_INVALIDCALL, 5);
+    uint32_t n = mode_count();
+    if (i >= n) {
+#if defined(__IPHONEOS__)
+        LOG("IOS_D3D EnumAdapterModes adapter=%u format=%08x index=%u count=%u -> INVALIDCALL", ARG(1), ARG(2), i, n);
+#endif
+        RET(D3DERR_INVALIDCALL, 5);
+    }
     uint32_t w, h;
     bridge_scaled_mode(i, &w, &h);
     M32(p) = w;
     M32(p + 4) = h;
     M32(p + 8) = 60;
     M32(p + 12) = ARG(2) ? ARG(2) : D3DFMT_X8R8G8B8;
+#if defined(__IPHONEOS__)
+    LOG("IOS_D3D EnumAdapterModes adapter=%u format=%08x index=%u -> %ux%u@60 fmt=%08x", ARG(1), ARG(2), i, w, h, M32(p + 12));
+#endif
     RET(0, 5);
 }
 
@@ -317,6 +335,21 @@ void B_IDirect3D9_EnumAdapterModes(CPU *c) {
 void B_IDirect3D9_GetAdapterDisplayMode(CPU *c) {
     auto *d3d = (IDirect3D9 *)com_host(ARG(0));
     D3DDISPLAYMODE m = {};
+#if defined(__IPHONEOS__)
+    /* DXVK's host adapter reports the panel's native mode (portrait on
+     * iPhones), while the SDL window is already oriented for the app. The
+     * game compares this value with EnumAdapterModes; returning the panel
+     * mode makes that check reject every landscape mode and aborts D3D init.
+     * Use the same SDL window dimensions as mode_count()/EnumAdapterModes. */
+    int w = 1280, h = 720;
+    SDL_GetWindowSize((SDL_Window *)platform_window(), &w, &h);
+    if (w <= 0 || h <= 0) { w = 1280; h = 720; }
+    m.Width = (UINT)w;
+    m.Height = (UINT)h;
+    m.RefreshRate = 60;
+    m.Format = D3DFMT_X8R8G8B8;
+    LOG("GetAdapterDisplayMode iOS window mode %ux%u (host mode ignored)", m.Width, m.Height);
+#else
     HRESULT hr = d3d->GetAdapterDisplayMode(ARG(1), &m);
     if (FAILED(hr) || !m.Width || !m.Height) {
         int w = 1280, h = 720;
@@ -327,6 +360,7 @@ void B_IDirect3D9_GetAdapterDisplayMode(CPU *c) {
         m.Format = D3DFMT_X8R8G8B8;
         LOG("GetAdapterDisplayMode failed (%08x); using %ux%u", (unsigned)hr, m.Width, m.Height);
     }
+#endif
     if (!m.Format) m.Format = D3DFMT_X8R8G8B8;
     uint32_t p = ARG(2);
     M32(p) = m.Width;
@@ -398,6 +432,10 @@ void B_IDirect3DDevice9_Reset(CPU *c) {
 // frames (counted by Present) to stderr.
 int g_d3d_trace;
 static int g_frame, g_trace_from = -1, g_trace_to = -1;
+#if defined(__IPHONEOS__)
+static uint64_t g_ios_dip_calls, g_ios_dip_failed, g_ios_dip_prims;
+static unsigned g_ios_dip_logged;
+#endif
 
 void d3d_trace(CPU *c, const char *name, int nargs) {
     fprintf(stderr, "D3D %d %s", g_frame, name);
@@ -447,6 +485,14 @@ void B_IDirect3DDevice9_Present(CPU *c) {
         if (e) sscanf(e, "%d:%d", &g_trace_from, &g_trace_to);
     }
     g_frame++;
+#if defined(__IPHONEOS__)
+    if ((g_frame % 120) == 0) {
+        LOG("IOS_3D_DRAW frames=%d indexed=%llu failed=%llu triangles=%llu", g_frame,
+            (unsigned long long)g_ios_dip_calls, (unsigned long long)g_ios_dip_failed,
+            (unsigned long long)g_ios_dip_prims);
+        g_ios_dip_calls = g_ios_dip_failed = g_ios_dip_prims = 0;
+    }
+#endif
     g_d3d_trace = g_frame >= g_trace_from && g_frame <= g_trace_to;
     if (g_d3d_trace) fprintf(stderr, "D3D %d Present\n", g_frame);
     extern void touch_draw(IDirect3DDevice9 *d);
@@ -867,7 +913,14 @@ void mo_ib_touched(void *ib) {
 
 bool mo_enabled() {
     if (g_mo_on < 0) {
+#if defined(__IPHONEOS__)
+        // Temporarily disable index-buffer rewriting on iOS while diagnosing
+        // missing world geometry. This is reversible and does not affect draw calls.
+        g_mo_on = 0;
+        LOG("meshoptimizer: disabled on iOS for 3D rendering isolation test");
+#else
         g_mo_on = lb_meshopt_available() && !getenv("LB_NOMESHOPT");
+#endif
         if (g_mo_on) {
             char path[1100];
             snprintf(path, sizeof path, "%s/nomeshopt.txt", g_save_dir);
@@ -947,6 +1000,16 @@ void B_IDirect3DDevice9_DrawIndexedPrimitive(CPU *c) {
     if (g_bisect && d3d_skip_draw()) { RET(0, 7); return; }
     mo_before_draw(dev, ARG(1), ARG(5), ARG(6));
     auto r = dev->DrawIndexedPrimitive((D3DPRIMITIVETYPE)ARG(1), (INT)ARG(2), ARG(3), ARG(4), ARG(5), ARG(6));
+#if defined(__IPHONEOS__)
+    g_ios_dip_calls++;
+    g_ios_dip_prims += ARG(6);
+    if (FAILED(r)) g_ios_dip_failed++;
+    if (g_ios_dip_logged < 12) {
+        LOG("IOS_3D_DRAW_CALL type=%u base=%d min=%u vertices=%u start=%u prims=%u hr=%08x",
+            ARG(1), (int)ARG(2), ARG(3), ARG(4), ARG(5), ARG(6), (uint32_t)r);
+        g_ios_dip_logged++;
+    }
+#endif
     RET((uint32_t)r, 7);
 }
 
@@ -980,14 +1043,30 @@ void B_IDirect3DSurface9_ReleaseDC(CPU *c) { RET(D3DERR_INVALIDCALL, 2); }
 // ---------------------------------------------------------------- entry point
 void d3d9_register_vtables(void);
 
-static void shim_Direct3DCreate9(CPU *c) {
+static void d3d9_ensure_vtables(void) {
     static bool init = false;
     if (!init) { d3d9_register_vtables(); init = true; }
+}
+
+extern "C" uint32_t d3d9_create_guest_fallback(void) {
+    d3d9_ensure_vtables();
+    rt_host_affinity_begin();
+    IDirect3D9 *d3d = Direct3DCreate9(D3D_SDK_VERSION);
+    rt_host_affinity_end();
+    uint32_t guest = d3d9_wrap(d3d, IFACE_IDirect3D9);
+    LOG("iOS fallback Direct3DCreate9 host=%p guest=%08x", (void *)d3d, guest);
+    return guest;
+}
+
+static void shim_Direct3DCreate9(CPU *c) {
+    d3d9_ensure_vtables();
     LOG("Direct3DCreate9(%u)", ARG(0));
     rt_host_affinity_begin();
     IDirect3D9 *d3d = Direct3DCreate9(D3D_SDK_VERSION);
     rt_host_affinity_end();
-    RET(d3d9_wrap(d3d, IFACE_IDirect3D9), 1);
+    uint32_t guest = d3d9_wrap(d3d, IFACE_IDirect3D9);
+    LOG("Direct3DCreate9 result host=%p guest=%08x", (void *)d3d, guest);
+    RET(guest, 1);
 }
 
 static const ShimDef defs[] = {

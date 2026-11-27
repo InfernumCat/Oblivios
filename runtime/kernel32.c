@@ -1199,10 +1199,16 @@ SHIM(HeapDestroy) {
     RET(1, 1);
 }
 SHIM(HeapAlloc) {
-    uint32_t n = ARG(2);
-    int id = pheap_id(ARG(0));
+    uint32_t caller = M32(c->r[4]);
+    uint32_t heap = ARG(0), flags = ARG(1), n = ARG(2);
+    int id = pheap_id(heap);
     uint32_t p = id >= 0 ? pheap_alloc(id, n ? n : 1) : gmalloc(n ? n : 1);
-    if (p && (ARG(1) & 8)) memset(MEM + p, 0, n);
+    if (p && (flags & 8)) memset(MEM + p, 0, n);
+#if defined(LB_IOS)
+    if (!p || n >= 0x1000)
+        LOG("IOS_HEAPALLOC caller=%08x heap=%08x flags=%08x size=%08x result=%08x pheap=%d",
+            caller, heap, flags, n, p, id);
+#endif
     RET(p, 3);
 }
 SHIM(HeapFree) {

@@ -101,3 +101,11 @@ Latest pushed branch head: cc6ae5b.
 - Oblivion's DXT1/DXT3/DXT5 formats map to Vulkan BC1/BC2/BC3. DXVK checks actual Vulkan format features before reporting D3D9 format support, and MoltenVK derives textureCompressionBC from MTLDevice.supportsBCTextureCompression. BC availability is therefore hardware-dependent and must be checked on the target iPhone; no software BC decompression fallback has been added.
 
 Latest pushed branch head: cc6ae5b.
+## Current implementation status (2026-11-24; supersedes older scaffold-only statements)
+
+The older paragraphs above describe the initial 2026-11-21/22 scaffold and are historical, not the current build state.
+- A full iPhoneOS ARM64 app target now exists and links OblivionRuntimeCore, SDL2, DXVK D3D9 and MoltenVK. The local Windows build path is documented in the repository-root `IOS_WINDOWS_BUILD.md`.
+- The supported build is performed on the user's connected Windows PC with the local iPhoneOS SDK/LLVM toolchain; it produces an unsigned IPA for the user to sign locally. Do not assume Xcode/macOS or cloud CI is required for the current build route.
+- A real iPhone run has reached `RUNTIME: GAME ENTRY CALL`, after game data, DLL/EXE loading, SDL and Vulkan initialization. The latest user-provided log then reports SIGBUS at `0x7000000000`, with stack frame `f_498340 + 2888`. Exact root cause remains unknown; see `../PORT_IOS_INVESTIGATION.md` and `../AGENT_HANDOFF.md`.
+- Do not treat old statements above that no iOS build target exists or that no iPhone run has happened as current facts.
+- For agent onboarding, read `../AGENT_HANDOFF.md` first. Do not make source changes without documenting them in the same work pass.

@@ -207,7 +207,22 @@ SDL_HideHomeIndicatorHintChanged(void *userdata, const char *name, const char *o
     const CGSize size = self.view.bounds.size;
     int w = (int) size.width;
     int h = (int) size.height;
-
+#if !TARGET_OS_TV
+    NSUInteger orientationMask = UIKit_GetSupportedOrientations(window);
+    BOOL landscapeOnly =
+        ((orientationMask & UIInterfaceOrientationMaskLandscape) != 0) &&
+        ((orientationMask & (UIInterfaceOrientationMaskPortrait | UIInterfaceOrientationMaskPortraitUpsideDown)) == 0);
+    /* UIKit may report portrait-sized view bounds during the initial scene
+     * transition even after the scene has accepted landscape geometry. Do not
+     * let that stale layout event put SDL back into portrait dimensions. */
+    if (landscapeOnly && h > w) {
+        int temp = w;
+        w = h;
+        h = temp;
+    }
+    NSLog(@"[OblivionOrientation] view layout bounds=%.0fx%.0f SDL event=%dx%d mask=0x%lx",
+          size.width, size.height, w, h, (unsigned long)orientationMask);
+#endif
     SDL_SendWindowEvent(window, SDL_WINDOWEVENT_RESIZED, w, h);
 }
 

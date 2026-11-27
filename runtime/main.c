@@ -1,4 +1,4 @@
-﻿/* Host entry: maps guest memory, loads LEGOBatman.exe's sections and runs
+/* Host entry: maps guest memory, loads LEGOBatman.exe's sections and runs
  * the recompiled entry point. The exe itself is read from the user's game
  * directory at runtime; nothing from it is embedded in the build. */
 #define _GNU_SOURCE
@@ -19,6 +19,7 @@
 #include <execinfo.h>
 #include <sys/ucontext.h>
 #include <unistd.h>
+#include <pthread.h>
 #endif
 #include <sys/stat.h>
 #ifdef __ANDROID__
@@ -31,6 +32,56 @@ char g_game_dir[1024] = ".";
 char g_save_dir[1024] = "./save";
 uint32_t g_image_size;
 uint32_t g_entry;
+
+#ifdef LB_IOS
+#define LB_RUNTIME_LOG_LIMIT (5 * 1024 * 1024)
+static char g_runtime_log_path[1100];
+
+static void *lb_runtime_log_rotation_worker(void *unused) {
+    (void)unused;
+    for (;;) {
+        usleep(100000);
+        struct stat st;
+        int stream_fd = fileno(stderr);
+        if (stream_fd < 0 || fstat(stream_fd, &st) != 0 || st.st_size < LB_RUNTIME_LOG_LIMIT)
+            continue;
+        flockfile(stderr);
+        fflush(stderr);
+        stream_fd = fileno(stderr);
+        if (stream_fd >= 0 && fstat(stream_fd, &st) == 0 && st.st_size >= LB_RUNTIME_LOG_LIMIT) {
+            char previous[1200];
+            snprintf(previous, sizeof(previous), "%s.previous", g_runtime_log_path);
+            unlink(previous);
+            if (rename(g_runtime_log_path, previous) == 0) {
+                int new_fd = open(g_runtime_log_path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+                if (new_fd >= 0) {
+                    if (dup2(new_fd, stream_fd) >= 0) {
+                        close(new_fd);
+                        fprintf(stderr, "LOG ROTATED: previous segment saved; current segment restarted at 5 MiB limit\n");
+                        fflush(stderr);
+                    } else {
+                        close(new_fd);
+                        rename(previous, g_runtime_log_path);
+                    }
+                } else {
+                    rename(previous, g_runtime_log_path);
+                }
+            }
+        }
+        funlockfile(stderr);
+    }
+    return NULL;
+}
+
+static void lb_runtime_log_rotation_start(const char *path) {
+    snprintf(g_runtime_log_path, sizeof(g_runtime_log_path), "%s", path);
+    pthread_t thread;
+    if (pthread_create(&thread, NULL, lb_runtime_log_rotation_worker, NULL) == 0)
+        pthread_detach(thread);
+    else
+        fprintf(stderr, "LOG ROTATION WARNING: could not start rotation worker\n");
+}
+#endif
 
 void rt_fatal(const char *fmt, ...) {
     va_list ap;
@@ -593,7 +644,7 @@ int main(int argc, char **argv) {
         mkdir(g_save_dir, 0777);
         snprintf(logp, sizeof logp, "%s/log.txt", g_save_dir);
         FILE *logfp = freopen(logp, "w", stderr);
-        if (logfp) setvbuf(stderr, NULL, _IONBF, 0);
+        if (logfp) { setvbuf(stderr, NULL, _IONBF, 0); lb_runtime_log_rotation_start(logp); }
         fprintf(stderr, "RUNTIME LOG OPEN path=%s result=%s errno=%d\n", logp, logfp?"OK":"FAILED", errno); fflush(stderr);
         install_crash_handler();
         fprintf(stderr, "RUNTIME: ENTER argc=%d\n", argc); fflush(stderr);

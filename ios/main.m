@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "IOSBridge.h"
+#include "native/LBMetalProbe.h"
 
 extern int lb_runtime_main(int argc, char **argv);
 
@@ -154,25 +155,41 @@ int ios_launcher_main(int argc, char *argv[]) {
     LBEnsureAppDirectories();
     LBSetStage(@"SDL FORWARDED MAIN ENTERED");
 
+    /* Bring up native Metal independently of the legacy DXVK path. */
+    int metalProbeOK = ios_metal_probe_run();
+    LBStartupLog([NSString stringWithFormat:@"NATIVE METAL PROBE %@", metalProbeOK ? @"PASS" : @"FAIL"]);
+
     g_importFinished = false;
     g_importSucceeded = false;
     g_importedGamePath[0] = '\0';
 
-    /* Always show the picker in this recovery build. */
-    LBSetStage(@"PRESENTING GAME FOLDER PICKER");
-    ios_present_game_folder_picker(^(const char *path, int success) {
-        g_importSucceeded = success && path != NULL;
-        if (g_importSucceeded) {
-            snprintf(g_importedGamePath, sizeof(g_importedGamePath), "%s", path);
-        }
-        g_importFinished = true;
-        LBSetStage(g_importSucceeded ? @"FOLDER IMPORT SUCCEEDED" : @"FOLDER PICKER CANCELLED/FAILED");
-    });
+    /* Reuse the folder copied into the app sandbox on previous launches.
+     * The picker is only needed for first launch or when the saved copy is gone. */
+    NSString *savedGamePath = [NSUserDefaults.standardUserDefaults stringForKey:@"LBImportedOblivionPath"];
+    if (savedGamePath.length > 0 && LBValidGameFolder(savedGamePath)) {
+        [savedGamePath getCString:g_importedGamePath
+                        maxLength:sizeof(g_importedGamePath)
+                         encoding:NSUTF8StringEncoding];
+        g_importSucceeded = g_importedGamePath[0] != '\0';
+        g_importFinished = g_importSucceeded;
+        LBSetStage(@"USING SAVED GAME FOLDER");
+        LBStartupLog([NSString stringWithFormat:@"REUSING IMPORTED GAME FOLDER path=%@", savedGamePath]);
+    } else {
+        LBSetStage(@"PRESENTING GAME FOLDER PICKER");
+        ios_present_game_folder_picker(^(const char *path, int success) {
+            g_importSucceeded = success && path != NULL;
+            if (g_importSucceeded) {
+                snprintf(g_importedGamePath, sizeof(g_importedGamePath), "%s", path);
+            }
+            g_importFinished = true;
+            LBSetStage(g_importSucceeded ? @"FOLDER IMPORT SUCCEEDED" : @"FOLDER PICKER CANCELLED/FAILED");
+        });
 
-    while (!g_importFinished) {
-        @autoreleasepool {
-            [[NSRunLoop mainRunLoop] runMode:NSDefaultRunLoopMode
-                                 beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
+        while (!g_importFinished) {
+            @autoreleasepool {
+                [[NSRunLoop mainRunLoop] runMode:NSDefaultRunLoopMode
+                                     beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
+            }
         }
     }
 
