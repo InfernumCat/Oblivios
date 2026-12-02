@@ -15,10 +15,11 @@
 
 ## Build 36
 - Release tag: `ios-v0.6-build36`.
-- Source commit at publication: `6c57adbf7d9a3efbebc989f627b26ee495125758`.
-- IPA: `Oblivios-0.6-36-dxvk-moltenvk-unsigned.ipa`.
-- SHA-256: `12468a49a0cca2e3946fffad03bc43856c9d33fb0d8dd71275bf2a4b642fee16`.
-- Package checks: ZIP CRC and ARM64 Mach-O passed.
+- Original Build 36 IPA: `dist/Oblivios-0.6-36-dxvk-moltenvk-unsigned.ipa`.
+- Original IPA SHA-256: `12468a49a0cca2e3946fffad03bc43856c9d33fb0d8dd71275bf2a4b642fee16`.
+- A local repackage with the new original app icon is available as `dist/Oblivios-0.6-36-dxvk-moltenvk-original-icon-unsigned.ipa`.
+- Re-iconed IPA SHA-256: `273ea5612ba1a909e5b6d62448a7f849897978ead20434e58fd9f7f18b36758d` (79,548,380 bytes).
+- Re-iconed package was made by extracting Build 36 and replacing only the app icon assets; ZIP integrity and ARM64 iOS Mach-O checks passed. No source rebuild or gameplay changes were made.
 - Physical iPhone runtime after the Build 36 audio patch: not yet verified.
 
 ## Audio status
@@ -46,8 +47,13 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools/build-ios-windows.ps1 
 ```
 Package only after verifying the app bundle. IPA files are unsigned by design and should be uploaded as GitHub Release assets, not committed to the source tree.
 
-## Legal and repository hygiene
-- Users must provide their own legally obtained game files.
+## Legal and repository hygiene (2026-12-02 update)
+- The upstream `ttom795/Oblivion_Android` README says not to redistribute anything produced from the game or game files. The repository contains game-derived/static-recompilation material; do not treat it as freely redistributable.
+- GitHub metadata confirms `InfernumCat/Oblivios` is currently **Public**. Local legal/icon commits have NOT been pushed. Before force-pushing the cleaned history, the owner must change the repository to Private in GitHub Settings; available connector actions cannot change visibility. Keep it private until upstream and game-rights permissions are clarified.
+- No project-wide open-source license can be assigned yet. `LICENSE.md` is a rights notice, not an open-source license. Do not add blanket MIT/GPL/Apache to game-derived or upstream code.
+- Original app icon replaced with an abstract portal design. The old Oblivion-derived app icon has been removed from all reachable history of the current local branch; the icon path history now contains only commit `160002c`. Root cover/icon reference files and local icon backup copies were removed.
+- New icon assets have no separate reuse license; copyright is reserved by the project maintainer. The project name `Oblivios` remains a trademark risk and needs permission or a distinct name before public distribution.
+- Added `THIRD_PARTY_NOTICES.md` and the DXVK zlib license text. SDL2 and MoltenVK license texts remain in their dependency directories/submodule.
+- Local licensing/icon commits: `380bf64`, `160002c`, `6aabd0a`, followed by this handoff update on `ios-native-metal-experiment`. The local `ios-v0.6-build36` tag should point to the final local source state before pushing; remote branches/tag are not updated yet.
 - Never commit game executables, DLLs, BSA/ESM/ESP data, saves, device Documents snapshots, runtime logs, local SDKs, or IDE databases.
-- No project-wide license has been assigned. Third-party components retain their own licenses.
-- The public README, `docs/RELEASE_NOTES_BUILD36.md`, and `docs/KNOWN_ISSUES_AND_ROADMAP.md` are the current project-facing documentation.
+- The public README, `docs/LICENSING_AND_ASSETS.md`, `THIRD_PARTY_NOTICES.md`, `docs/RELEASE_NOTES_BUILD36.md`, and `docs/KNOWN_ISSUES_AND_ROADMAP.md` are current project-facing documentation.
