@@ -414,11 +414,94 @@ static void ini_set(IniFile *f, const char *sec, const char *key, const char *va
             f->e[i].val = strdup(val);
             return;
         }
-    int have = 0;
-    for (int i = 0; i < f->n; i++) if (!f->e[i].key && !strcasecmp(f->e[i].sec, sec)) have = 1;
-    if (!have) ini_add(f, sec, NULL, NULL);
-    ini_add(f, sec, key, val);  /* order inside a section does not matter to the game */
+
+    /* Insert a new key directly after the last entry in its section. Appending
+     * it at EOF would serialize it under the file's final section header. */
+    int insert_at = -1;
+    for (int i = 0; i < f->n; i++)
+        if (!strcasecmp(f->e[i].sec, sec)) insert_at = i + 1;
+    if (insert_at < 0) {
+        ini_add(f, sec, NULL, NULL);
+        insert_at = f->n;
+    }
+
+    ini_add(f, sec, key, val);
+    int last = f->n - 1;
+    if (insert_at < last) {
+        IniEnt added = f->e[last];
+        memmove(&f->e[insert_at + 1], &f->e[insert_at],
+                sizeof(IniEnt) * (size_t)(last - insert_at));
+        f->e[insert_at] = added;
+    }
 }
+
+/* Move one known key from a malformed section to its canonical section.
+ * Copy the value before ini_set(), because ini_set() may realloc the entries. */
+static int ini_move_key(IniFile *f, const char *from, const char *to, const char *key) {
+    const char *value = NULL;
+    for (int i = 0; i < f->n; i++)
+        if (f->e[i].key && !strcasecmp(f->e[i].sec, from) && !strcasecmp(f->e[i].key, key)) {
+            value = f->e[i].val;
+            break;
+        }
+    if (!value) return 0;
+
+    char *copy = strdup(value);
+    ini_set(f, to, key, copy);
+    free(copy);
+
+    int write = 0, removed = 0;
+    for (int i = 0; i < f->n; i++) {
+        IniEnt *e = &f->e[i];
+        if (e->key && !strcasecmp(e->sec, from) && !strcasecmp(e->key, key)) {
+            free(e->sec);
+            free(e->key);
+            free(e->val);
+            removed++;
+        } else {
+            if (write != i) f->e[write] = *e;
+            write++;
+        }
+    }
+    f->n = write;
+    return removed ? 1 : 0;
+}
+
+/* Oblivion.ini files occasionally arrive with the [Display] header missing
+ * between the audio and video settings. In that case the Windows profile API
+ * treats every following video key as part of [Audio]. Move only the known
+ * Oblivion display keys; leave genuine audio keys and all other sections intact. */
+static int oblivion_repair_display_section(IniFile *f) {
+    static const char *const keys[] = {
+        "iSize W", "iSize H", "fSpecualrStartMax", "fSpecularStartMin",
+        "iActorShadowIntMax", "iActorShadowIntMin", "iActorShadowExtMax", "iActorShadowExtMin",
+        "fGammaMax", "fGammaMin", "iMaxDecalsPerFrame", "fDecalLifetime",
+        "bLandscapeBlend", "bFullBrightLighting", "iMaxLandscapeTextures",
+        "bDynamicWindowReflections", "fShadowFadeTime", "fGamma", "bDecalsOnSkinnedGeometry",
+        "uVideoDeviceIdentifierPart4", "uVideoDeviceIdentifierPart3",
+        "uVideoDeviceIdentifierPart2", "uVideoDeviceIdentifierPart1",
+        "iShadowFilter", "bAllowPartialPrecision", "iActorShadowCountInt", "iActorShadowCountExt",
+        "fEyeEnvMapLOD2", "fEyeEnvMapLOD1", "fEnvMapLOD2", "fEnvMapLOD1",
+        "fSpecularLOD2", "fSpecularLOD1", "fShadowLOD2", "fShadowLOD1",
+        "fLightLOD2", "fLightLOD1", "bEquippedTorchesCastShadows", "bReportBadTangentSpace",
+        "bStaticMenuBackground", "bForcePow2Textures", "bForce1XShaders", "bAllow20HairShader",
+        "iTexMipMapMinimum", "bLocalMapShader", "bAllowScreenShot", "bForceMultiPass",
+        "bDoStaticAndArchShadows", "bDoActorShadows", "bDoTexturePass", "bDoSpecularPass",
+        "bDoDiffusePass", "bDoAmbientPass", "bDoImageSpaceEffects", "bDrawShadows",
+        "bUse Shaders", "iNPatchNOrder", "iNPatchPOrder", "iNPatches",
+        "iLocation Y", "iLocation X", "bIgnoreResolutionCheck", "iAdapter",
+        "iScreenShotIndex", "SScreenShotBaseName", "iAutoViewMinDistance",
+        "iAutoViewHiFrameRate", "iAutoViewLowFrameRate", "bAutoViewDistance",
+        "fDefaultFOV", "fNearDistance", "fNoLODFarDistancePct", "fNoLODFarDistanceMax",
+        "fNoLODFarDistanceMin", "iDebugTextLeftRightOffset", "iDebugTextTopBottomOffset",
+        "bShowMenuTextureUse", "iDebugText"
+    };
+    int moved = 0;
+    for (unsigned i = 0; i < sizeof keys / sizeof keys[0]; i++)
+        moved += ini_move_key(f, "Audio", "Display", keys[i]);
+    return moved;
+}
+
 void skyrim_seed_prefs(int w, int h) {
     const char *prefs = "C:\\Users\\Player\\Documents\\My Games\\Skyrim\\SkyrimPrefs.ini";
     char host[1024];
@@ -464,35 +547,136 @@ void skyrim_shims_init(void) {
  * left alone: the player's choices win. Low settings: a phone GPU, and
  * Oblivion's heavier effects (HDR, water reflections, shadows on grass) are
  * the first things to turn off. */
+extern uint32_t bridge_mode_count(void);
+extern void bridge_scaled_mode(uint32_t index, uint32_t *width, uint32_t *height);
+
 void oblivion_seed_prefs(int w, int h) {
     const char *ini = "C:\\Users\\Player\\Documents\\My Games\\Oblivion\\Oblivion.ini";
     char host[1024];
-    if (rt_host_path(ini, host, sizeof host)) return;
+    /* rt_host_path() returns 1 when the file already exists; it still fills
+     * host for a missing file. Do not early-return: existing INIs must be
+     * parsed so malformed sections can be repaired in place. */
+    (void)rt_host_path(ini, host, sizeof host);
+
+    /* Save/resolution.cfg stores an exact D3D9 mode as "width height".
+     * A legacy percentage is still accepted and migrated to the nearest
+     * supported mode for users upgrading from older launcher builds. */
+    int legacy_scale = 0;
+    int requested_w = 0, requested_h = 0;
+    char scale_path[1024];
+    snprintf(scale_path, sizeof scale_path, "%s/resolution.cfg", g_save_dir);
+    FILE *cfg = fopen(scale_path, "r");
+    if (cfg) {
+        int first = 0, second = 0;
+        int fields = fscanf(cfg, "%d %d", &first, &second);
+        if (fields == 2 && first > 0 && second > 0) {
+            requested_w = first;
+            requested_h = second;
+        } else if (fields >= 1 && first >= 25 && first <= 100) {
+            legacy_scale = first;
+        }
+        fclose(cfg);
+    }
+
+    int target_w = w, target_h = h;
+    uint32_t selected_mode = 0, mode_total = bridge_mode_count();
+    int best_delta = 0x7fffffff;
+    for (uint32_t i = 0; i < mode_total; i++) {
+        uint32_t mw = 0, mh = 0;
+        bridge_scaled_mode(i, &mw, &mh);
+        int delta;
+        if (requested_w > 0 && requested_h > 0)
+            delta = abs((int)mw - requested_w) + abs((int)mh - requested_h);
+        else if (legacy_scale > 0) {
+            uint32_t max_w = 0, max_h = 0;
+            bridge_scaled_mode(0, &max_w, &max_h);
+            int wanted_h = (int)(((uint64_t)max_h * (uint32_t)legacy_scale + 50u) / 100u);
+            delta = abs((int)mh - wanted_h);
+        } else {
+            delta = (int)i; /* no saved mode: choose native/full-size index 0 */
+        }
+        if (mw && mh && delta < best_delta) {
+            best_delta = delta;
+            target_w = (int)mw;
+            target_h = (int)mh;
+            selected_mode = i;
+        }
+    }
+
     pthread_mutex_lock(&g_ini_lock);
     IniFile *f = ini_get(ini);
     struct stat st;
-    if (stat(f->path, &st) == 0 && st.st_size > 0) { pthread_mutex_unlock(&g_ini_lock); return; }
-    char v[16];
-    snprintf(v, sizeof v, "%d", w);
-    ini_set(f, "Display", "iSize W", v);
-    snprintf(v, sizeof v, "%d", h);
-    ini_set(f, "Display", "iSize H", v);
-    static const char *const k_low[][3] = {
-        {"Display", "bFull Screen", "1"}, {"Display", "iPresentInterval", "1"}, {"Display", "iMultiSample", "0"},
-        {"Display", "iTexMipMapSkip", "1"}, {"Display", "iShadowMapResolution", "512"},
-        {"Display", "bDoCanopyShadowPass", "0"}, {"Display", "bShadowsOnGrass", "0"},
-        {"Display", "bActorSelfShadowing", "0"}, {"Display", "bDoTallGrassEffect", "0"},
-        {"Display", "bAllow30Shaders", "0"}, {"Display", "bUseRefractionShader", "0"},
-        {"Water", "bUseWaterReflections", "0"}, {"Water", "bUseWaterHiRes", "0"},
-        {"Water", "bUseWaterDisplacements", "0"}, {"Water", "bUseWaterDepth", "0"},
-        {"BlurShaderHDR", "bDoHighDynamicRange", "0"}, {"BlurShader", "bUseBlurShader", "0"},
-        {"Grass", "bDrawShaderGrass", "0"},
-        {"General", "bUseMyGamesDirectory", "1"}, {"General", "bPreloadIntroSequence", "0"},
-        {"Controls", "bBackground Keyboard", "0"}, {"Controls", "bBackground Mouse", "0"},
-    };
-    for (unsigned i = 0; i < sizeof k_low / sizeof k_low[0]; i++) ini_set(f, k_low[i][0], k_low[i][1], k_low[i][2]);
-    ini_save(f);
+    int has_ini = stat(f->path, &st) == 0 && st.st_size > 0;
+    int repaired_display_keys = oblivion_repair_display_section(f);
+    int prefs_changed = repaired_display_keys > 0;
+    LOG("ini: processing %s exists=%d moved_display_keys=%d", host, has_ini, repaired_display_keys);
+    if (repaired_display_keys)
+        LOG("ini: repaired malformed [Display] section; moved %d graphics keys from [Audio]", repaired_display_keys);
+    if (!has_ini) {
+        static const char *const k_low[][3] = {
+            {"Display", "bFull Screen", "1"}, {"Display", "iPresentInterval", "1"}, {"Display", "iMultiSample", "0"},
+            {"Display", "iTexMipMapSkip", "1"}, {"Display", "iShadowMapResolution", "512"},
+            {"Display", "bDoCanopyShadowPass", "0"}, {"Display", "bShadowsOnGrass", "0"},
+            {"Display", "bActorSelfShadowing", "0"}, {"Display", "bDoTallGrassEffect", "0"},
+            {"Display", "bAllow30Shaders", "0"}, {"Display", "bUseRefractionShader", "0"},
+            {"Water", "bUseWaterReflections", "0"}, {"Water", "bUseWaterHiRes", "0"},
+            {"Water", "bUseWaterDisplacements", "0"}, {"Water", "bUseWaterDepth", "0"},
+            {"BlurShaderHDR", "bDoHighDynamicRange", "0"}, {"BlurShader", "bUseBlurShader", "0"},
+            {"Grass", "bDrawShaderGrass", "0"},
+            {"General", "bUseMyGamesDirectory", "1"}, {"General", "bPreloadIntroSequence", "0"},
+            {"Controls", "bBackground Keyboard", "0"}, {"Controls", "bBackground Mouse", "0"},
+        };
+        for (unsigned i = 0; i < sizeof k_low / sizeof k_low[0]; i++)
+            ini_set(f, k_low[i][0], k_low[i][1], k_low[i][2]);
+    }
+    /* The supplied Oblivion_default.ini defines music at 0.3000. The current
+     * device Oblivion.ini had fDefaultMusicVolume=0.0000, which mutes the
+     * music channel. Restore the stock default only when missing or zero;
+     * keep any non-zero player-selected volume untouched. */
+    const char *music_volume = ini_find(f, "Audio", "fDefaultMusicVolume");
+    if (!music_volume || atof(music_volume) <= 0.0001) {
+        ini_set(f, "Audio", "fDefaultMusicVolume", "0.3000");
+        LOG("audio: restored default music volume to 0.3000 (was missing/zero)");
+    }
+    /* Apply the complete native launcher selection after first-run defaults
+     * and INI repair, so explicit player choices always win. */
+    const char *launcher_settings_path =
+        "C:\\Users\\Player\\Documents\\My Games\\Oblivion\\LauncherSettings.ini";
+    IniFile *launcher_settings = ini_get(launcher_settings_path);
+    int applied_settings = 0;
+    for (int i = 0; launcher_settings && i < launcher_settings->n; i++) {
+        IniEnt *entry = &launcher_settings->e[i];
+        if (!entry->key || !entry->sec || !entry->val) continue;
+        ini_set(f, entry->sec, entry->key, entry->val);
+        applied_settings++;
+    }
+    if (applied_settings) {
+        prefs_changed = 1;
+        LOG("launcher: applied %d settings from %s", applied_settings, launcher_settings->path);
+    } else {
+        LOG("launcher: no saved setting overrides found at %s", launcher_settings_path);
+    }
+
+    /* The selected mode always comes from the same supported D3D9 mode table
+     * shown by the native launcher. Keep the screen drawable at full size;
+     * only the guest backbuffer dimensions change. */
+    if (mode_total) {
+        char v[16];
+        snprintf(v, sizeof v, "%d", target_w);
+        ini_set(f, "Display", "iSize W", v);
+        snprintf(v, sizeof v, "%d", target_h);
+        ini_set(f, "Display", "iSize H", v);
+        prefs_changed = 1;
+    }
+    if (prefs_changed) ini_save(f);
     pthread_mutex_unlock(&g_ini_lock);
-    LOG("created %s (low settings, %dx%d)", host, w, h);
+
+    LOG("resolution: selected mode=%u/%u -> %dx%d; updated %s",
+        selected_mode, mode_total, target_w, target_h, host);
+    if (legacy_scale > 0)
+        LOG("resolution: migrated legacy render scale %d%% to supported mode %dx%d",
+            legacy_scale, target_w, target_h);
+    if (applied_settings)
+        LOG("launcher: %d user-selected INI values are active for this startup", applied_settings);
 }
 #endif

@@ -16,6 +16,7 @@ import pefile
 from capstone import x86
 
 import peimg
+from discovery_policy import is_terminal_call
 
 EXE, FUNCS, OUT = sys.argv[1:4]
 MOD = sys.argv[4] if len(sys.argv) > 4 else "exe"
@@ -703,7 +704,7 @@ class Lifter:
                     0xE4: "fcompare(c, ST(0), 0.0);", 0xE5: "fxam(c);",
                     0xE8: "fpush(c, 1.0);", 0xE9: "fpush(c, 3.321928094887362347870);",
                     0xEA: "fpush(c, 1.442695040888963407360);", 0xEB: "fpush(c, M_PI);",
-                    0xEC: "fpush(c, 0.301029995663981195214);", 0xED: "fpush(c, M_LN2);",
+                    0xEC: "fpush(c, 0.301029995663981195214);", 0xED: "fpush(c, 0.693147180559945309417);",
                     0xEE: "fpush(c, 0.0);",
                     0xF0: "ST(0) = exp2(ST(0)) - 1.0;",
                     0xF1: "ST(1) = ST(1) * log2(ST(0)); fpop(c);",
@@ -804,6 +805,105 @@ class Lifter:
             raise Unsupported("mmx src")
         if mn in ("emms", "femms"):
             return ["c->top = 0;"]
+        if mn == "pfmul":
+            d = mmr(ops[0])
+            return ["{ uint64_t d_ = %s, s_ = %s; "
+                    "union { uint32_t u; float f; } d0_, d1_, s0_, s1_; "
+                    "d0_.u = (uint32_t)d_; d1_.u = (uint32_t)(d_ >> 32); "
+                    "s0_.u = (uint32_t)s_; s1_.u = (uint32_t)(s_ >> 32); "
+                    "d0_.f *= s0_.f; d1_.f *= s1_.f; "
+                    "%s = (uint64_t)d0_.u | ((uint64_t)d1_.u << 32); }" % (d, src64(ops[1]), d)]
+        if mn == "pswapd":
+            d = mmr(ops[0])
+            return ["{ uint64_t s_ = %s; %s = (s_ << 32) | (s_ >> 32); }" % (src64(ops[1]), d)]
+        if mn == "pcmpgtd":
+            d = mmr(ops[0])
+            return ["{ uint64_t d_ = %s, s_ = %s; "
+                    "uint32_t lo_ = (int32_t)(uint32_t)d_ > (int32_t)(uint32_t)s_ ? 0xffffffffu : 0; "
+                    "uint32_t hi_ = (int32_t)(uint32_t)(d_ >> 32) > (int32_t)(uint32_t)(s_ >> 32) ? 0xffffffffu : 0; "
+                    "%s = (uint64_t)lo_ | ((uint64_t)hi_ << 32); }" % (d, src64(ops[1]), d)]
+        if mn == "pmaxsw":
+            d = mmr(ops[0])
+            return ["{ uint64_t d_ = %s, s_ = %s, r_ = 0; "
+                    "for (int k_ = 0; k_ < 4; k_++) { int16_t a_ = (int16_t)(d_ >> (k_ * 16)); "
+                    "int16_t b_ = (int16_t)(s_ >> (k_ * 16)); "
+                    "r_ |= (uint64_t)(uint16_t)(b_ > a_ ? b_ : a_) << (k_ * 16); } %s = r_; }" % (d, src64(ops[1]), d)]
+        if mn in ("pfadd", "pfsub", "pfsubr", "pfmin", "pfmax"):
+            d = mmr(ops[0])
+            op = {"pfadd": "+", "pfsub": "-", "pfsubr": "R",
+                  "pfmin": "min", "pfmax": "max"}[mn]
+            if op == "R":
+                body = "d0_.f = s0_.f - d0_.f; d1_.f = s1_.f - d1_.f;"
+            elif op == "min":
+                body = "d0_.f = d0_.f < s0_.f ? d0_.f : s0_.f; d1_.f = d1_.f < s1_.f ? d1_.f : s1_.f;"
+            elif op == "max":
+                body = "d0_.f = d0_.f > s0_.f ? d0_.f : s0_.f; d1_.f = d1_.f > s1_.f ? d1_.f : s1_.f;"
+            else:
+                body = "d0_.f %s= s0_.f; d1_.f %s= s1_.f;" % (op, op)
+            return ["{ uint64_t d_ = %s, s_ = %s; "
+                    "union { uint32_t u; float f; } d0_, d1_, s0_, s1_; "
+                    "d0_.u = (uint32_t)d_; d1_.u = (uint32_t)(d_ >> 32); "
+                    "s0_.u = (uint32_t)s_; s1_.u = (uint32_t)(s_ >> 32); "
+                    "%s %s = (uint64_t)d0_.u | ((uint64_t)d1_.u << 32); }" %
+                    (d, src64(ops[1]), body, d)]
+        if mn in ("pfacc", "pfnacc", "pfpnacc"):
+            d = mmr(ops[0])
+            op = "-" if mn in ("pfnacc", "pfpnacc") else "+"
+            hiop = "+" if mn == "pfpnacc" else op
+            return ["{ uint64_t d_ = %s, s_ = %s; "
+                    "union { uint32_t u; float f; } d0_, d1_, s0_, s1_, lo_, hi_; "
+                    "d0_.u = (uint32_t)d_; d1_.u = (uint32_t)(d_ >> 32); "
+                    "s0_.u = (uint32_t)s_; s1_.u = (uint32_t)(s_ >> 32); "
+                    "lo_.f = d0_.f %s d1_.f; hi_.f = s0_.f %s s1_.f; "
+                    "%s = (uint64_t)lo_.u | ((uint64_t)hi_.u << 32); }" %
+                    (d, src64(ops[1]), op, hiop, d)]
+        if mn in ("pfcmpeq", "pfcmpge", "pfcmpgt"):
+            d = mmr(ops[0])
+            op = {"pfcmpeq": "==", "pfcmpge": ">=", "pfcmpgt": ">"}[mn]
+            return ["{ uint64_t d_ = %s, s_ = %s; "
+                    "union { uint32_t u; float f; } d0_, d1_, s0_, s1_; "
+                    "d0_.u = (uint32_t)d_; d1_.u = (uint32_t)(d_ >> 32); "
+                    "s0_.u = (uint32_t)s_; s1_.u = (uint32_t)(s_ >> 32); "
+                    "%s = (uint64_t)(d0_.f %s s0_.f ? 0xffffffffu : 0) | "
+                    "((uint64_t)(d1_.f %s s1_.f ? 0xffffffffu : 0) << 32); }" %
+                    (d, src64(ops[1]), d, op, op)]
+        if mn == "pi2fd":
+            d = mmr(ops[0])
+            return ["{ uint64_t s_ = %s; int64_t v0_ = (int32_t)(uint32_t)s_, v1_ = (int32_t)(uint32_t)(s_ >> 32); "
+                    "uint64_t a0_ = v0_ < 0 ? (uint64_t)-v0_ : (uint64_t)v0_; "
+                    "uint64_t a1_ = v1_ < 0 ? (uint64_t)-v1_ : (uint64_t)v1_; int sh0_ = 0, sh1_ = 0; "
+                    "while (a0_ > 0xffffffu) { a0_ >>= 1; sh0_++; } "
+                    "while (a1_ > 0xffffffu) { a1_ >>= 1; sh1_++; } "
+                    "union { uint32_t u; float f; } lo_, hi_; "
+                    "lo_.f = (float)(v0_ < 0 ? -(int64_t)(a0_ << sh0_) : (int64_t)(a0_ << sh0_)); "
+                    "hi_.f = (float)(v1_ < 0 ? -(int64_t)(a1_ << sh1_) : (int64_t)(a1_ << sh1_)); "
+                    "%s = (uint64_t)lo_.u | ((uint64_t)hi_.u << 32); }" % (src64(ops[1]), d)]
+        if mn == "pf2id":
+            d = mmr(ops[0])
+            return ["{ uint64_t s_ = %s; union { uint32_t u; float f; } lo_, hi_; "
+                    "lo_.u = (uint32_t)s_; hi_.u = (uint32_t)(s_ >> 32); "
+                    "%s = (uint64_t)(uint32_t)(int32_t)truncf(lo_.f) | "
+                    "((uint64_t)(uint32_t)(int32_t)truncf(hi_.f) << 32); }" % (src64(ops[1]), d)]
+        if mn in ("pfrcp", "pfrsqrt"):
+            d = mmr(ops[0])
+            fn = "1.0f / lo_.f" if mn == "pfrcp" else "1.0f / sqrtf(lo_.f)"
+            return ["{ uint64_t s_ = %s; union { uint32_t u; float f; } lo_, r_; "
+                    "lo_.u = (uint32_t)s_; r_.f = %s; %s = (uint64_t)r_.u | ((uint64_t)r_.u << 32); }" %
+                    (src64(ops[1]), fn, d)]
+        if mn in ("pfrcpit1", "pfrcpit2", "pfrsqit1"):
+            return ["%s = %s;" % (mmr(ops[0]), src64(ops[1]))]
+        if mn in ("pcmpeqd", "pcmpgtd"):
+            d = mmr(ops[0])
+            cmp = "==" if mn == "pcmpeqd" else ">"
+            return ["{ uint64_t d_ = %s, s_ = %s; "
+                    "uint32_t lo_ = (int32_t)(uint32_t)d_ %s (int32_t)(uint32_t)s_ ? 0xffffffffu : 0; "
+                    "uint32_t hi_ = (int32_t)(uint32_t)(d_ >> 32) %s (int32_t)(uint32_t)(s_ >> 32) ? 0xffffffffu : 0; "
+                    "%s = (uint64_t)lo_ | ((uint64_t)hi_ << 32); }" %
+                    (d, src64(ops[1]), cmp, cmp, d)]
+        if mn == "pmovmskb":
+            src = mmr(ops[1])
+            mask = "({ uint32_t m_ = 0; for (int k_ = 0; k_ < 8; k_++) m_ |= (uint32_t)((%s >> (k_ * 8 + 7)) & 1u) << k_; m_; })" % src
+            return [self.set(i, ops[0], mask)]
         if mn == "movq":
             if ismm(ops[0]):
                 return ["%s = %s;" % (mmr(ops[0]), src64(ops[1]))]
@@ -1183,7 +1283,13 @@ class Lifter:
                 return ["{ esp -= 4; M32(esp) = 0x%Xu; %s if (setjmp(*rt_setjmp_slot(c, M32(esp + 4)))) { %s } "
                         "else { rt_setjmp3(c); %s } }" % (nxt, SPILL, RELOAD, RELOAD)]
             if direct:
-                return [self.call_direct(op.imm & 0xFFFFFFFF, nxt)]
+                call = self.call_direct(op.imm & 0xFFFFFFFF, nxt)
+                if is_terminal_call(i.address):
+                    # The verified RaiseException site is followed by jump-table
+                    # data. If the wrapper unexpectedly returns, do not fall
+                    # through into the generated jump-table dispatcher.
+                    return [call, SPILL + " return;"]
+                return [call]
             t = self.get(i, op, 4)
             # per-site cache of the last target's table entry (entries are
             # immutable, so one pointer is a consistent (addr, fn) pair)

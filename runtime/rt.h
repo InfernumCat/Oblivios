@@ -81,7 +81,11 @@ void h_close(uint32_t h);
 
 /* ---- threads ---- */
 CPU *rt_new_cpu(void);
+#ifdef __cplusplus
+extern "C" CPU *rt_current_cpu(void);
+#else
 CPU *rt_current_cpu(void);
+#endif
 void rt_thread_init(CPU *c);
 void rt_host_affinity_begin(void);
 void rt_host_affinity_end(void);

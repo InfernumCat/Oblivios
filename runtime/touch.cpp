@@ -17,25 +17,45 @@
 
 extern "C" void input_set_virtual(uint16_t buttons, int16_t lx, int16_t ly, int16_t rx, int16_t ry,
                                   uint8_t lt, uint8_t rt);
+#ifdef LB_IOS
+extern "C" void ios_haptic_impact(int strength);
+#define LB_TOUCH_HAPTIC(strength) ios_haptic_impact(strength)
+#else
+#define LB_TOUCH_HAPTIC(strength) ((void)0)
+#endif
 
 namespace {
 // Layout in units of screen height, anchored to a corner (ax, ay in {0,1}).
-struct Button { const char *name; uint16_t bit; float ax, ay, dx, dy, r; uint32_t color; };
+struct Button {
+    const char *name;
+    uint16_t bit;
+    float ax, ay, dx, dy, r;
+    uint32_t color;
+    uint8_t trigger; /* 0=button bit, 1=LT, 2=RT */
+};
 const Button k_buttons[] = {
-    {"A", 0x1000, 1, 1, -0.20f, -0.14f, 0.075f, 0xFF40C040},
-    {"B", 0x2000, 1, 1, -0.08f, -0.27f, 0.075f, 0xFFE04040},
-    {"X", 0x4000, 1, 1, -0.32f, -0.27f, 0.075f, 0xFF4080F0},
-    {"Y", 0x8000, 1, 1, -0.20f, -0.40f, 0.075f, 0xFFF0D040},
-    {"LB", 0x0100, 0, 0, 0.12f, 0.30f, 0.06f, 0xFFB0B0B0},
-    {"RB", 0x0200, 1, 0, -0.12f, 0.30f, 0.06f, 0xFFB0B0B0},
-    {"Back", 0x0020, 0, 0, 0.36f, 0.07f, 0.045f, 0xFFD0D0D0},
-    {"Start", 0x0010, 1, 0, -0.36f, 0.07f, 0.045f, 0xFFFFFFFF},
+    {"A",       0x1000, 1, 1, -0.20f, -0.14f, 0.075f, 0xFF40C040, 0},
+    {"B",       0x2000, 1, 1, -0.08f, -0.27f, 0.075f, 0xFFE04040, 0},
+    {"X",       0x4000, 1, 1, -0.32f, -0.27f, 0.075f, 0xFF4080F0, 0},
+    {"Y",       0x8000, 1, 1, -0.20f, -0.40f, 0.075f, 0xFFF0D040, 0},
+    {"LB",      0x0100, 0, 0,  0.12f,  0.30f, 0.060f, 0xFFB0B0B0, 0},
+    {"RB",      0x0200, 1, 0, -0.12f,  0.30f, 0.060f, 0xFFB0B0B0, 0},
+    {"Back",    0x0020, 0, 0,  0.36f,  0.07f, 0.045f, 0xFFD0D0D0, 0},
+    {"Start",   0x0010, 1, 0, -0.36f,  0.07f, 0.045f, 0xFFFFFFFF, 0},
+    {"LT",      0x0000, 0, 0,  0.12f,  0.46f, 0.052f, 0xFFB0B0B0, 1},
+    {"RT",      0x0000, 1, 0, -0.12f,  0.46f, 0.052f, 0xFFB0B0B0, 2},
+    {"D-Up",    0x0001, 0, 1,  0.56f, -0.40f, 0.042f, 0xFFD0D0D0, 0},
+    {"D-Down",  0x0002, 0, 1,  0.56f, -0.16f, 0.042f, 0xFFD0D0D0, 0},
+    {"D-Left",  0x0004, 0, 1,  0.44f, -0.28f, 0.042f, 0xFFD0D0D0, 0},
+    {"D-Right", 0x0008, 0, 1,  0.68f, -0.28f, 0.042f, 0xFFD0D0D0, 0},
+    {"L3",      0x0040, 0, 1,  0.48f, -0.08f, 0.040f, 0xFFB0B0B0, 0},
+    {"R3",      0x0080, 1, 1, -0.48f, -0.08f, 0.040f, 0xFFB0B0B0, 0},
 };
 const int NB = sizeof k_buttons / sizeof k_buttons[0];
 const float STICK_X = 0.24f, STICK_Y = -0.26f, STICK_R = 0.17f; // from bottom-left
 // Keyboard button, top-left: shows or hides the phone's keyboard. It stays
 // on screen when the touch controls are switched off.
-const Button k_kbd = {"Keyboard", 0, 0, 0, 0.08f, 0.07f, 0.045f, 0xFFE0E0E0};
+const Button k_kbd = {"Keyboard", 0, 0, 0, 0.08f, 0.07f, 0.045f, 0xFFE0E0E0, 0};
 const int KBD = 100;          // Finger::button value for the keyboard button
 
 struct Finger { SDL_FingerID id; int button; bool stick; float x, y; bool used; float sx, sy; Uint32 t0; bool look; };
@@ -44,6 +64,7 @@ float g_stick_x, g_stick_y;   // knob offset, -1..1
 bool g_available, g_decided, g_seen, g_was_on;
 bool g_touch_on = false;      // the player's choice, kept in <save>/touch.cfg
 uint16_t g_buttons;
+bool g_trigger_left, g_trigger_right;
 float g_aspect = 16.f / 9.f;  // width / height of the screen
 
 // The game's VSync option byte, which the menu toggles and the settings save.
@@ -83,6 +104,7 @@ bool enabled() {
         for (auto &g : g_fingers) g.used = false;
         g_stick_x = g_stick_y = 0;
         g_buttons = 0;
+        g_trigger_left = g_trigger_right = false;
         input_set_virtual(0, 0, 0, 0, 0, 0, 0);
     }
     g_was_on = on;
@@ -112,6 +134,7 @@ int hit_button(float x, float y) {
 
 void update() {
     uint16_t b = 0;
+    uint8_t lt = 0, rt = 0;
     float sx = 0, sy = 0;
     for (auto &f : g_fingers) {
         if (!f.used) continue;
@@ -123,17 +146,26 @@ void update() {
             float l = std::sqrt(sx * sx + sy * sy);
             if (l > 1) { sx /= l; sy /= l; }
         } else {
-            // a finger may slide between buttons
             if (f.button == KBD) continue;
             int h = hit_button(f.x, f.y);
-            if (h >= 0) f.button = h;
-            if (f.button >= 0) b |= k_buttons[f.button].bit;
+            if (h != f.button) {
+                f.button = h;
+                if (h >= 0) LB_TOUCH_HAPTIC(h < 4 ? 1 : 0);
+            }
+            if (f.button >= 0) {
+                const Button &button = k_buttons[f.button];
+                if (button.trigger == 1) lt = 255;
+                else if (button.trigger == 2) rt = 255;
+                else b |= button.bit;
+            }
         }
     }
     g_buttons = b;
+    g_trigger_left = lt != 0;
+    g_trigger_right = rt != 0;
     g_stick_x = sx;
     g_stick_y = sy;
-    input_set_virtual(b, (int16_t)(sx * 32767), (int16_t)(-sy * 32767), 0, 0, 0, 0);
+    input_set_virtual(b, (int16_t)(sx * 32767), (int16_t)(-sy * 32767), 0, 0, lt, rt);
 }
 } // namespace
 
@@ -198,6 +230,7 @@ extern "C" void touch_handle_event(const SDL_Event *e) {
             return;
         }
         f->button = hit_button(x, y);
+        if (f->button >= 0) LB_TOUCH_HAPTIC(f->button < 4 ? 1 : 0);
         // anything on the left half that is not a button drives the stick
         f->stick = f->button < 0 && x < 0.5f;
 #ifdef GAME_OBLIVION
@@ -210,7 +243,10 @@ extern "C" void touch_handle_event(const SDL_Event *e) {
 #ifdef GAME_OBLIVION
     if (f->look && !down) {
         input_mouse_add((x - f->x) * g_aspect * 1400.f, (y - f->y) * 1400.f);
-        if (up && SDL_GetTicks() - f->t0 < 220 && std::fabs(x - f->sx) < 0.02f && std::fabs(y - f->sy) < 0.03f) input_mouse_tap();
+        if (up && SDL_GetTicks() - f->t0 < 220 && std::fabs(x - f->sx) < 0.02f && std::fabs(y - f->sy) < 0.03f) {
+            input_mouse_tap();
+            LB_TOUCH_HAPTIC(0);
+        }
     }
 #endif
     f->x = x;
@@ -335,7 +371,10 @@ void touch_draw(IDirect3DDevice9 *d) {
         float bx, by;
         button_pos(k_buttons[i], &bx, &by);
         uint32_t col = k_buttons[i].color;
-        uint32_t a = (g_buttons & k_buttons[i].bit) ? 0xF0 : 0x90;
+        bool pressed = k_buttons[i].trigger == 1 ? g_trigger_left :
+                       k_buttons[i].trigger == 2 ? g_trigger_right :
+                       (g_buttons & k_buttons[i].bit) != 0;
+        uint32_t a = pressed ? 0xF0 : 0x90;
         quad(v + 6 * n++, bx, by, k_buttons[i].r, w, h, (col & 0xFFFFFF) | a << 24);
     }
     d->DrawPrimitiveUP(D3DPT_TRIANGLELIST, 2 * n, v, sizeof(Vtx));

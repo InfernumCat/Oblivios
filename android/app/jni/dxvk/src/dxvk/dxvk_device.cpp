@@ -273,6 +273,16 @@ namespace dxvk {
       Logger::err("DxvkDevice: waitForIdle: Operation failed");
     this->unlockSubmission();
   }
+
+  void DxvkDevice::waitForIdleFromSubmissionThread() {
+    // The submission worker cannot call waitForIdle(): lockSubmission()
+    // synchronizes the queue by waiting for that same worker to drain it.
+    // Serialize the device-idle call against external queue users directly.
+    m_submissionQueue.lockDeviceQueue();
+    if (m_vkd->vkDeviceWaitIdle(m_vkd->device()) != VK_SUCCESS)
+      Logger::err("DxvkDevice: waitForIdle (submission thread): Operation failed");
+    m_submissionQueue.unlockDeviceQueue();
+  }
   
   
   DxvkDevicePerfHints DxvkDevice::getPerfHints() {

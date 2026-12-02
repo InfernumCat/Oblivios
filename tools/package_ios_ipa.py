@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-import argparse, hashlib, plistlib, stat, struct, zipfile
+import argparse, hashlib, plistlib, shutil, stat, struct, zipfile
 from pathlib import Path
 ARM64=0x0100000c
 def vtuple(n): return (n>>16,(n>>8)&255,n&255)
@@ -24,6 +24,15 @@ def main():
     a=p.parse_args(); app=a.app.resolve(); exe=app/'OblivionLauncher'; ip=app/'Info.plist'
     if not exe.is_file() or not ip.is_file(): raise SystemExit('Incomplete .app bundle')
     d=plistlib.loads(ip.read_bytes())
+    if d.get('CFBundleDisplayName') != 'Oblivios':
+        raise SystemExit('Info.plist CFBundleDisplayName must be Oblivios')
+    icon_names=['AppIcon60x60@2x.png','AppIcon60x60@3x.png','AppIcon76x76.png',
+                'AppIcon76x76@2x.png','AppIcon83.5x83.5@2x.png','AppIcon1024x1024.png']
+    icon_dir=Path(__file__).resolve().parents[1]/'ios'
+    for name in icon_names:
+        src=icon_dir/name
+        if not src.is_file(): raise SystemExit(f'Missing iOS app icon source: {src}')
+        shutil.copy2(src,app/name)
     expected={'CFBundleIdentifier':a.bundle_id,'CFBundleShortVersionString':a.version,'CFBundleVersion':a.build,'MinimumOSVersion':a.minimum_ios,'CFBundleExecutable':'OblivionLauncher'}
     for k,v in expected.items():
         if str(d.get(k,''))!=v: raise SystemExit(f'Info.plist {k}={d.get(k)!r}, expected {v!r}')
@@ -37,7 +46,8 @@ def main():
     if a.output.exists(): a.output.unlink()
     with zipfile.ZipFile(a.output,'w',zipfile.ZIP_STORED) as z:
         for f in sorted(app.rglob('*')):
-            if f.is_file():
+            # ld64.lld may leave this stale, inaccessible intermediate beside the final Mach-O.
+            if f.is_file() and f.name != 'OblivionLauncher.tmp0':
                 zi=zipfile.ZipInfo((Path('Payload')/app.name/f.relative_to(app)).as_posix())
                 zi.create_system=3; zi.external_attr=(stat.S_IFREG|(0o755 if f==exe else 0o644))<<16
                 z.writestr(zi,f.read_bytes())
@@ -45,6 +55,8 @@ def main():
         if z.testzip(): raise SystemExit('IPA ZIP integrity test failed')
         names=z.namelist()
         if f'Payload/{app.name}/Info.plist' not in names or f'Payload/{app.name}/OblivionLauncher' not in names: raise SystemExit('IPA is missing required app files')
+        missing=[f'Payload/{app.name}/{name}' for name in icon_names if f'Payload/{app.name}/{name}' not in names]
+        if missing: raise SystemExit(f'IPA is missing app icons: {missing}')
         if any(n.lower().endswith('embedded.mobileprovision') for n in names): raise SystemExit('Provisioning profile unexpectedly packaged')
     h=hashlib.sha256(a.output.read_bytes()).hexdigest()
     print(f'IPA: {a.output}'); print(f'Size: {a.output.stat().st_size:,} bytes'); print(f'SHA-256: {h}')

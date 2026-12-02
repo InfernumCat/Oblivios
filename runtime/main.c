@@ -386,6 +386,9 @@ static void ios_crash_handler(int sig, siginfo_t *si, void *uctx) {
         fprintf(stderr, "GUEST CPU unavailable on crashing host thread\n");
     }
 
+    extern void rt_dump_ic_trace(void);
+    if (sig != SIGABRT) rt_dump_ic_trace(); /* SIGABRT path dumps safely in std::terminate handler */
+
     void *frames[64];
     int n = backtrace(frames, 64);
     fprintf(stderr, "HOST BACKTRACE:\n");
@@ -640,13 +643,21 @@ int main(int argc, char **argv) {
     if (argc > 2) snprintf(g_save_dir, sizeof g_save_dir, "%s", argv[2]);
 #ifdef LB_IOS
     {
-        char logp[1100];
+        char logdir[1100], logp[1200];
         mkdir(g_save_dir, 0777);
-        snprintf(logp, sizeof logp, "%s/log.txt", g_save_dir);
-        FILE *logfp = freopen(logp, "w", stderr);
+        snprintf(logdir, sizeof logdir, "%s/../Logs", g_save_dir);
+        mkdir(logdir, 0777);
+        snprintf(logp, sizeof logp, "%s/oblivion-runtime.log", logdir);
+        /* ios/main.m writes the bootstrap header to this same file. Append
+         * runtime diagnostics instead of truncating that file or hiding them
+         * in Save/log.txt, which was not the log users were exporting. */
+        FILE *logfp = freopen(logp, "a", stderr);
         if (logfp) { setvbuf(stderr, NULL, _IONBF, 0); lb_runtime_log_rotation_start(logp); }
         fprintf(stderr, "RUNTIME LOG OPEN path=%s result=%s errno=%d\n", logp, logfp?"OK":"FAILED", errno); fflush(stderr);
         install_crash_handler();
+        extern void rt_install_terminate_handler(void);
+        rt_install_terminate_handler();
+        fprintf(stderr, "RUNTIME: C++ TERMINATE HANDLER INSTALLED\n"); fflush(stderr);
         fprintf(stderr, "RUNTIME: ENTER argc=%d\n", argc); fflush(stderr);
         if (!env) g_log_level = 1;
     }

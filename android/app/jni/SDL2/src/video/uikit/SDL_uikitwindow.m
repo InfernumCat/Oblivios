@@ -36,6 +36,7 @@
 #include "SDL_uikitmodes.h"
 #include "SDL_uikitwindow.h"
 #import "SDL_uikitappdelegate.h"
+extern void LBUIKitSDLWindowDidShow(void);
 
 #import "SDL_uikitview.h"
 #import "SDL_uikitopenglview.h"
@@ -193,13 +194,7 @@ int UIKit_CreateWindow(_THIS, SDL_Window *window)
             }
         }
 
-        if (data.uiscreen == [UIScreen mainScreen]) {
-            if (window->flags & (SDL_WINDOW_FULLSCREEN|SDL_WINDOW_BORDERLESS)) {
-                [UIApplication sharedApplication].statusBarHidden = YES;
-            } else {
-                [UIApplication sharedApplication].statusBarHidden = NO;
-            }
-        }
+        /* Status bar visibility is handled by SDL_uikitviewcontroller. */
 #endif /* !TARGET_OS_TV */
 
         /* ignore the size user requested, and make a fullscreen window */
@@ -243,6 +238,9 @@ void UIKit_ShowWindow(_THIS, SDL_Window * window)
     @autoreleasepool {
         SDL_WindowData *data = (__bridge SDL_WindowData *) window->driverdata;
         [data.uiwindow makeKeyAndVisible];
+        /* The bootstrap scene window is needed while the folder picker is
+         * presented. Hide it only after SDL's real window is visible. */
+        LBUIKitSDLWindowDidShow();
 
         /* Make this window the current mouse focus for touch input */
         SDL_VideoDisplay *display = SDL_GetDisplayForWindow(window);
@@ -278,12 +276,6 @@ static void UIKit_UpdateWindowBorder(_THIS, SDL_Window * window)
 
 #if !TARGET_OS_TV
     if (data.uiwindow.screen == [UIScreen mainScreen]) {
-        if (window->flags & (SDL_WINDOW_FULLSCREEN | SDL_WINDOW_BORDERLESS)) {
-            [UIApplication sharedApplication].statusBarHidden = YES;
-        } else {
-            [UIApplication sharedApplication].statusBarHidden = NO;
-        }
-
         [viewcontroller setNeedsStatusBarAppearanceUpdate];
     }
 

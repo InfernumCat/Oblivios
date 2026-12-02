@@ -76,7 +76,7 @@ SHIM(mmioOpenA) {
         if (!g_mmio[i]) { g_mmio[i] = m; h = MMIO_BASE + 4u * (uint32_t)i; }
     pthread_mutex_unlock(&g_mmio_lock);
     if (!h) { if (m->owned) gfree(m->buf); free(m); if (info) M16(info + 12) = MMIOERR_CANNOTOPEN; RET(0, 3); }
-    TRACE("mmioOpenA(%s) = %08x (%u bytes)", name ? GSTR(name) : "<mem>", h, m->size);
+    { static unsigned nmmio; if (nmmio++ < 96) LOG("mmio: OPEN #%u source=%s handle=%08x bytes=%u", nmmio, name ? GSTR(name) : "<BSA memory>", h, m->size); }
     RET(h, 3);
 }
 

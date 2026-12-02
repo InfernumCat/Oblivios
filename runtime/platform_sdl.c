@@ -3,17 +3,25 @@
 #include "game.h"
 #include "rt.h"
 #include <SDL2/SDL.h>
+#if !defined(LB_D3D9_BACKEND_DXMT)
+#include <SDL2/SDL_vulkan.h>
+#endif
 #ifndef __ANDROID__
 #include <fcntl.h>
 #endif
 
 static SDL_Window *g_window;
 static int g_frames;
+#if defined(LB_IOS)
+static Uint64 g_thermal_frame_tick;
+static int g_last_thermal_state = -1;
+static int g_thermal_fps_cap;
+#endif
 static void load_key_script(void);
 
 void platform_init(void) {
     SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "0");
-#if defined(__IPHONEOS__)
+#if defined(LB_IOS)
     /* Keep UIKit/SDL in the landscape orientation declared by Info.plist.
      * Without this hint, SDL may retain the panel's portrait orientation
      * even though the app bundle advertises landscape-only support. */
@@ -22,15 +30,25 @@ void platform_init(void) {
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_GAMECONTROLLER | SDL_INIT_EVENTS) != 0)
         rt_fatal("SDL_Init: %s", SDL_GetError());
     int w = 1280, h = 720;
-    Uint32 flags = SDL_WINDOW_VULKAN | SDL_WINDOW_SHOWN;
+    Uint32 flags = SDL_WINDOW_SHOWN;
+#if defined(LB_D3D9_BACKEND_DXMT)
+    flags |= SDL_WINDOW_METAL;
+#else
+    flags |= SDL_WINDOW_VULKAN;
+#endif
+#if defined(LB_IOS)
+    /* Request the Retina backing drawable. SDL window points (e.g. 852x393)
+     * are not the iPhone 16 panel pixels (2556x1179). */
+    flags |= SDL_WINDOW_ALLOW_HIGHDPI;
+#endif
     if (getenv("LB_WINDOW")) sscanf(getenv("LB_WINDOW"), "%dx%d", &w, &h);  /* desktop testing */
-#if defined(__ANDROID__) || defined(__IPHONEOS__)
+#if defined(__ANDROID__) || defined(LB_IOS)
     flags |= SDL_WINDOW_FULLSCREEN;
     SDL_DisplayMode dm;
     if (SDL_GetDesktopDisplayMode(0, &dm) == 0) {
         w = dm.w;
         h = dm.h;
-#if defined(__IPHONEOS__)
+#if defined(LB_IOS)
         /* UIKit is locked to landscape, but the panel's desktop mode can
          * still be reported in its native portrait orientation. Create the
          * SDL fullscreen window in landscape from the outset; rotating the
@@ -52,9 +70,35 @@ void platform_init(void) {
      * its orientation before exposing GetSystemMetrics to the game. */
     SDL_GetWindowSize(g_window, &w, &h);
     if (w <= 0 || h <= 0) rt_fatal("SDL window has invalid drawable size %dx%d", w, h);
+    int drawable_w = w, drawable_h = h;
+#if defined(LB_IOS)
+    /* Vulkan's CAMetalLayer is created lazily by SDL_Vulkan_CreateSurface,
+     * which can happen after D3D9 enumerates display modes. Query UIKit's
+     * pixel size directly so Retina dimensions are available before that. */
+    SDL_GetWindowSizeInPixels(g_window, &drawable_w, &drawable_h);
+#else
+    SDL_Vulkan_GetDrawableSize(g_window, &drawable_w, &drawable_h);
+#endif
+    if (drawable_w <= 0 || drawable_h <= 0) { drawable_w = w; drawable_h = h; }
+#if defined(LB_D3D9_BACKEND_DXMT)
+    /* DXMT's WSI needs the physical panel size before D3D9 CreateDevice. */
+    extern void lb_dxmt_set_default_window_size(uint32_t width, uint32_t height);
+    lb_dxmt_set_default_window_size((uint32_t)drawable_w, (uint32_t)drawable_h);
+#endif
+
     extern void user32_set_screen(int, int);
+#if defined(LB_IOS)
+    /* D3D9 mode enumeration and the Vulkan swapchain use drawable pixels.
+     * Expose that same physical size through GetSystemMetrics so the guest
+     * does not build its viewport/backbuffer from UIKit points (e.g. 852x393)
+     * while the renderer is operating on Retina pixels (e.g. 2556x1179). */
+    user32_set_screen(drawable_w, drawable_h);
+    LOG("platform: guest screen %dx%d physical pixels", drawable_w, drawable_h);
+#else
     user32_set_screen(w, h);
-    LOG("platform: window %dx%d (actual SDL window)", w, h);
+#endif
+    LOG("platform: window %dx%d points; drawable %dx%d pixels (scale %.2fx%.2f)",
+        w, h, drawable_w, drawable_h, (double)drawable_w / w, (double)drawable_h / h);
     load_key_script();
 }
 
@@ -311,6 +355,36 @@ void platform_present_hook(void) {
                     g_frames, last, v, M32(GUEST_TEB_BASE + 0x24), M32(GUEST_TEB_BASE + 0x1000));
         last = v;
     }
+#if defined(LB_IOS)
+    /* Sample the OS thermal state once per second, then pace frames to a
+     * sustainable target. Serious thermal pressure is explicitly documented
+     * by Apple as a reason to reduce a 60 FPS target to 30 FPS. */
+    if (g_last_thermal_state < 0 || g_frames % 60 == 0) {
+        extern int ios_get_thermal_state(void);
+        int thermal = ios_get_thermal_state();
+        int cap = thermal >= 3 ? 20 : thermal >= 2 ? 30 : thermal >= 1 ? 45 : 0;
+        if (thermal != g_last_thermal_state) {
+            LOG("thermal: state=%d frame_cap=%d", thermal, cap ? cap : 60);
+            g_last_thermal_state = thermal;
+        }
+        g_thermal_fps_cap = cap;
+    }
+    Uint64 now = SDL_GetPerformanceCounter();
+    if (g_thermal_fps_cap > 0) {
+        Uint64 frequency = SDL_GetPerformanceFrequency();
+        if (frequency && g_thermal_frame_tick) {
+            Uint64 target_ticks = frequency / (Uint64)g_thermal_fps_cap;
+            Uint64 elapsed = now - g_thermal_frame_tick;
+            if (elapsed < target_ticks) {
+                Uint64 remaining = target_ticks - elapsed;
+                Uint32 delay_ms = (Uint32)((remaining * 1000u + frequency - 1u) / frequency);
+                if (delay_ms) SDL_Delay(delay_ms);
+            }
+        }
+    }
+    g_thermal_frame_tick = SDL_GetPerformanceCounter();
+#endif
 }
 void platform_window_size(int *w, int *h) { if (g_window) SDL_GetWindowSize(g_window, w, h); }
+
 int platform_frame_count(void) { return g_frames; }

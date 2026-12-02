@@ -14,6 +14,10 @@
 #include <sys/time.h>
 #include <time.h>
 #include <unistd.h>
+#if defined(__APPLE__)
+#include <pthread.h>
+#include <CoreFoundation/CoreFoundation.h>
+#endif
 
 #if defined(__APPLE__)
 #define STAT_MTIM(st) ((st).st_mtimespec)
@@ -132,6 +136,7 @@ static uint32_t wait_objects(uint32_t n, const uint32_t *hs, int all, uint32_t m
         dl.tv_nsec += (long)(ms % 1000) * 1000000;
         if (dl.tv_nsec >= 1000000000) { dl.tv_sec++; dl.tv_nsec -= 1000000000; }
     }
+    int ios_diag_wait_logged = 0;
     pthread_mutex_lock(&g_wlock);
     for (;;) {
         if (all) {
@@ -139,6 +144,9 @@ static uint32_t wait_objects(uint32_t n, const uint32_t *hs, int all, uint32_t m
             for (k = 0; k < n && w_ready(w[k]); k++) {}
             if (k == n) {
                 for (k = 0; k < n; k++) w_acquire(w[k]);
+#if defined(__APPLE__)
+                if (ios_diag_wait_logged) LOG("IOS_WAIT_READY tid=%u ms=%u all=1 count=%u", cur_tid(), ms, n);
+#endif
                 pthread_mutex_unlock(&g_wlock);
                 return 0;
             }
@@ -146,11 +154,21 @@ static uint32_t wait_objects(uint32_t n, const uint32_t *hs, int all, uint32_t m
             for (uint32_t k = 0; k < n; k++)
                 if (w_ready(w[k])) {
                     w_acquire(w[k]);
+#if defined(__APPLE__)
+                    if (ios_diag_wait_logged) LOG("IOS_WAIT_READY tid=%u ms=%u all=0 index=%u count=%u", cur_tid(), ms, k, n);
+#endif
                     pthread_mutex_unlock(&g_wlock);
                     return k;
                 }
         }
         if (ms == 0) break;
+#if defined(__APPLE__)
+        if (!ios_diag_wait_logged && (ms == 0xFFFFFFFFu || ms >= 1000u)) {
+            LOG("IOS_WAIT_BLOCK tid=%u timeout_ms=%u all=%d count=%u handle0=%08x kind0=%d main=%d",
+                cur_tid(), ms, all, n, n ? hs[0] : 0, n ? w[0]->kind : 0, pthread_main_np());
+            ios_diag_wait_logged = 1;
+        }
+#endif
         if (!t_waiter) {
             t_waiter = calloc(1, sizeof *t_waiter);
             pthread_cond_init(&t_waiter->cv, NULL);
@@ -163,6 +181,27 @@ static uint32_t wait_objects(uint32_t n, const uint32_t *hs, int all, uint32_t m
         if (g_waiters) g_waiters->prev = me;
         g_waiters = me;
         int timed_out = 0;
+#if defined(__APPLE__)
+        if (pthread_main_np()) {
+            /*
+             * The iOS SDL entry point runs the guest runtime from a UIKit
+             * delayed selector on the main thread. Guest Win32 waits can be
+             * indefinite; blocking pthread_cond_wait here starves UIKit's
+             * scene lifecycle and leaves the app on a blank scene after
+             * background/foreground transitions. Keep the waiter registered,
+             * but let the main run loop process UIKit events in short slices.
+             */
+            pthread_mutex_unlock(&g_wlock);
+            CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.01, true);
+            pthread_mutex_lock(&g_wlock);
+            if (ms != 0xFFFFFFFFu) {
+                struct timespec now;
+                clock_gettime(CLOCK_REALTIME, &now);
+                timed_out = now.tv_sec > dl.tv_sec
+                    || (now.tv_sec == dl.tv_sec && now.tv_nsec >= dl.tv_nsec);
+            }
+        } else
+#endif
         if (ms == 0xFFFFFFFFu) pthread_cond_wait(&me->cv, &g_wlock);
         else timed_out = pthread_cond_timedwait(&me->cv, &g_wlock, &dl) == ETIMEDOUT;
         if (me->prev) me->prev->next = me->next; else g_waiters = me->next;
@@ -174,6 +213,9 @@ static uint32_t wait_objects(uint32_t n, const uint32_t *hs, int all, uint32_t m
             break;
         }
     }
+#if defined(__APPLE__)
+    if (ios_diag_wait_logged) LOG("IOS_WAIT_TIMEOUT tid=%u timeout_ms=%u all=%d count=%u handle0=%08x", cur_tid(), ms, all, n, n ? hs[0] : 0);
+#endif
     pthread_mutex_unlock(&g_wlock);
     return WAIT_TIMEOUT;
 }

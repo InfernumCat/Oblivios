@@ -139,3 +139,38 @@ extern "C" const char *ios_default_save_path(void) {
     [p getCString:gPathUtf8 maxLength:sizeof(gPathUtf8) encoding:NSUTF8StringEncoding];
     return gPathUtf8;
 }
+
+
+/* Touch feedback for the virtual controller. UIKit feedback generators must
+ * be driven on the main queue; keep one generator per intensity for reuse. */
+extern "C" void ios_haptic_impact(int strength) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (@available(iOS 10.0, *)) {
+            static UIImpactFeedbackGenerator *light = nil;
+            static UIImpactFeedbackGenerator *medium = nil;
+            static UIImpactFeedbackGenerator *heavy = nil;
+            UIImpactFeedbackGenerator *generator = nil;
+            if (strength >= 2) {
+                if (!heavy) heavy = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleHeavy];
+                generator = heavy;
+            } else if (strength == 1) {
+                if (!medium) medium = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleMedium];
+                generator = medium;
+            } else {
+                if (!light) light = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight];
+                generator = light;
+            }
+            [generator prepare];
+            [generator impactOccurred];
+        }
+    });
+}
+
+/* NSProcessInfo thermal state: nominal=0, fair=1, serious=2, critical=3.
+ * The runtime uses this to lower its frame-rate target before iOS applies
+ * more aggressive system-wide throttling. */
+extern "C" int ios_get_thermal_state(void) {
+    if (@available(iOS 11.0, *))
+        return (int)NSProcessInfo.processInfo.thermalState;
+    return 0;
+}

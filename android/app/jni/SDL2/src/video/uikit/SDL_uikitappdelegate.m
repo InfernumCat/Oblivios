@@ -37,6 +37,32 @@ extern void LBSetStageFromSDL(const char *stage);
 #if !TARGET_OS_TV
 #include <AvailabilityVersions.h>
 
+static UIInterfaceOrientation SDL_GetCurrentInterfaceOrientation(void)
+{
+    if (@available(iOS 26.0, *)) {
+        UIWindowScene *inactiveScene = nil;
+        for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+            if (![scene isKindOfClass:UIWindowScene.class])
+                continue;
+            UIWindowScene *windowScene = (UIWindowScene *)scene;
+            if (windowScene.activationState == UISceneActivationStateForegroundActive) {
+                UIInterfaceOrientation orientation = windowScene.effectiveGeometry.interfaceOrientation;
+                if (orientation != UIInterfaceOrientationUnknown)
+                    return orientation;
+            }
+            if (windowScene.activationState == UISceneActivationStateForegroundInactive)
+                inactiveScene = windowScene;
+        }
+        if (inactiveScene) {
+            UIInterfaceOrientation orientation = inactiveScene.effectiveGeometry.interfaceOrientation;
+            if (orientation != UIInterfaceOrientationUnknown)
+                return orientation;
+        }
+    }
+    /* The Oblivios app declares landscape-only orientations in Info.plist. */
+    return UIInterfaceOrientationLandscapeRight;
+}
+
 # ifndef __IPHONE_13_0
 # define __IPHONE_13_0 130000
 # endif
@@ -90,7 +116,7 @@ SDL_IdleTimerDisabledChanged(void *userdata, const char *name, const char *oldVa
 /* Load a launch image using the old UILaunchImageFile-era naming rules. */
 static UIImage *SDL_LoadLaunchImageNamed(NSString *name, int screenh)
 {
-    UIInterfaceOrientation curorient = [UIApplication sharedApplication].statusBarOrientation;
+    UIInterfaceOrientation curorient = SDL_GetCurrentInterfaceOrientation();
     UIUserInterfaceIdiom idiom = [UIDevice currentDevice].userInterfaceIdiom;
     UIImage *image = nil;
 
@@ -147,8 +173,8 @@ static UIImage *SDL_LoadLaunchImageNamed(NSString *name, int screenh)
     self.storyboardViewController.view.frame = self.view.bounds;
     [self.storyboardViewController didMoveToParentViewController:self];
 
-    UIApplication.sharedApplication.statusBarHidden = self.prefersStatusBarHidden;
-    UIApplication.sharedApplication.statusBarStyle = self.preferredStatusBarStyle;
+    /* UIKit queries prefersStatusBarHidden/preferredStatusBarStyle from this controller. */
+    [self setNeedsStatusBarAppearanceUpdate];
 }
 
 - (BOOL)prefersStatusBarHidden {
@@ -218,7 +244,7 @@ static UIImage *SDL_LoadLaunchImageNamed(NSString *name, int screenh)
         int screenh = (int)([UIScreen mainScreen].bounds.size.height + 0.5);
 
 #if !TARGET_OS_TV
-        UIInterfaceOrientation curorient = [UIApplication sharedApplication].statusBarOrientation;
+        UIInterfaceOrientation curorient = SDL_GetCurrentInterfaceOrientation();
 
         /* We always want portrait-oriented size, to match UILaunchImageSize. */
         if (screenw > screenh) {

@@ -17,12 +17,14 @@ typedef struct {
     DSData *d;
     int primary;
     int channels, bits, rate;
+    uint16_t format_tag; /* WAVE_FORMAT_PCM or WAVE_FORMAT_IEEE_FLOAT */
     uint32_t flags;
     int32_t volume, pan;
     uint32_t freq;
     double pos;         /* in frames */
     int playing, looping;
     uint32_t guest;     /* guest object */
+    int debug_mixed;
     /* IDirectSound3DBuffer (software 3D: distance attenuation + panning) */
     float p3[3], dmin, dmax;
     uint32_t mode3d;    /* DS3DMODE_NORMAL 0, HEADRELATIVE 1, DISABLE 2 */
@@ -44,14 +46,37 @@ static float db_to_amp(int32_t v) {
     return powf(10.0f, (float)v / 2000.0f);
 }
 
+/* Oblivion can pass FLT_MAX as an unset DirectSound listener coordinate.
+ * Reject non-world values before they overflow distance/pan math. */
+static float audio_coord_sanitize(float v) {
+    return isfinite(v) && fabsf(v) <= 1000000.0f ? v : 0.0f;
+}
+
 static inline float sample_at(DSBuf *b, uint32_t frame, int ch) {
-    uint32_t bpf = (uint32_t)(b->channels * b->bits / 8);
+    if (!b->d || !b->d->data || b->channels < 1 || b->channels > 8 ||
+        (b->bits != 8 && b->bits != 16 && b->bits != 24 && b->bits != 32)) return 0.0f;
+    uint32_t bytes = (uint32_t)b->bits / 8u;
+    uint32_t bpf = (uint32_t)b->channels * bytes;
+    if (!bpf) return 0.0f;
     uint32_t nframes = b->d->size / bpf;
     if (frame >= nframes) return 0.0f;
+    if (ch < 0) ch = 0;
     if (ch >= b->channels) ch = b->channels - 1;
-    uint32_t a = b->d->data + frame * bpf + (uint32_t)ch * (uint32_t)(b->bits / 8);
+    uint32_t a = b->d->data + frame * bpf + (uint32_t)ch * bytes;
+    if (b->format_tag == 3 && b->bits == 32) {
+        uint32_t raw = M32(a);
+        float value;
+        memcpy(&value, &raw, sizeof value);
+        return isfinite(value) ? (value < -1.0f ? -1.0f : value > 1.0f ? 1.0f : value) : 0.0f;
+    }
+    if (b->bits == 8) return ((float)M8(a) - 128.0f) / 128.0f;
     if (b->bits == 16) return (float)(int16_t)M16(a) / 32768.0f;
-    return ((float)M8(a) - 128.0f) / 128.0f;
+    if (b->bits == 24) {
+        int32_t value = (int32_t)(M8(a) | ((uint32_t)M8(a + 1) << 8) | ((uint32_t)M8(a + 2) << 16));
+        if (value & 0x00800000) value |= (int32_t)0xFF000000;
+        return (float)value / 8388608.0f;
+    }
+    return (float)(int32_t)M32(a) / 2147483648.0f;
 }
 
 /* Gain and pan (-1..1) of a 3D buffer for the current listener. DirectSound's
@@ -62,18 +87,39 @@ static void spatial(const DSBuf *b, float *gain, float *pan) {
     *gain = 1.0f;
     *pan = 0.0f;
     if (!(b->flags & DSBCAPS_CTRL3D) || b->channels != 1 || b->mode3d == 2) return;
-    float d[3] = {b->p3[0], b->p3[1], b->p3[2]};
-    if (b->mode3d != 1)
-        for (int i = 0; i < 3; i++) d[i] -= g_lis.pos[i];
-    float dist = sqrtf(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+    float d[3] = {
+        audio_coord_sanitize(b->p3[0]),
+        audio_coord_sanitize(b->p3[1]),
+        audio_coord_sanitize(b->p3[2])
+    };
+    if (b->mode3d != 1) {
+        for (int i = 0; i < 3; i++)
+            d[i] -= audio_coord_sanitize(g_lis.pos[i]);
+    }
+    /* Use double intermediates: valid but large world coordinates must not
+     * overflow float distance and turn the equal-power pan into NaN. */
+    double dist2 = (double)d[0] * d[0] + (double)d[1] * d[1] + (double)d[2] * d[2];
+    double distd = sqrt(dist2);
+    if (!isfinite(distd) || distd > 1000000.0) {
+        *gain = 1.0f;
+        *pan = 0.0f;
+        return;
+    }
+    float dist = (float)distd;
     float mn = b->dmin > 0.0f ? b->dmin : 1.0f, mx = b->dmax > mn ? b->dmax : mn;
     float dd = dist < mn ? mn : dist > mx ? mx : dist;
     *gain = mn / (mn + g_lis.rolloff * (dd - mn));
     if (dist > 1e-6f) {
         const float *f = g_lis.front, *t = g_lis.top;
-        float r[3] = {t[1] * f[2] - t[2] * f[1], t[2] * f[0] - t[0] * f[2], t[0] * f[1] - t[1] * f[0]};
-        float rl = sqrtf(r[0] * r[0] + r[1] * r[1] + r[2] * r[2]);
-        if (rl > 1e-6f) *pan = (d[0] * r[0] + d[1] * r[1] + d[2] * r[2]) / (dist * rl);
+        float sf[3] = {audio_coord_sanitize(f[0]), audio_coord_sanitize(f[1]), audio_coord_sanitize(f[2])};
+        float st[3] = {audio_coord_sanitize(t[0]), audio_coord_sanitize(t[1]), audio_coord_sanitize(t[2])};
+        float r[3] = {st[1] * sf[2] - st[2] * sf[1], st[2] * sf[0] - st[0] * sf[2], st[0] * sf[1] - st[1] * sf[0]};
+        double rl2 = (double)r[0] * r[0] + (double)r[1] * r[1] + (double)r[2] * r[2];
+        double rl = sqrt(rl2);
+        if (isfinite(rl) && rl > 1e-6) {
+            double pv = ((double)d[0] * r[0] + (double)d[1] * r[1] + (double)d[2] * r[2]) / ((double)dist * rl);
+            if (isfinite(pv)) *pan = pv < -1.0 ? -1.0f : pv > 1.0 ? 1.0f : (float)pv;
+        }
     }
 }
 
@@ -85,13 +131,21 @@ static void mix_cb(void *ud, Uint8 *stream, int len) {
     SDL_LockMutex(g_mix_lock);
     for (int k = 0; k < MAX_BUFFERS; k++) {
         DSBuf *b = g_bufs[k];
-        if (!b || b->primary || !b->playing || !b->d->size) continue;
+        if (!b || b->primary || !b->playing || !b->d || !b->d->size) continue;
+        if (b->channels < 1 || b->channels > 8 ||
+            (b->bits != 8 && b->bits != 16 && b->bits != 24 && b->bits != 32) ||
+            (b->format_tag != 1 && !(b->format_tag == 3 && b->bits == 32))) continue;
         uint32_t bpf = (uint32_t)(b->channels * b->bits / 8);
+        if (!bpf) continue;
         double nframes = (double)(b->d->size / bpf);
         double step = (double)(b->freq ? b->freq : (uint32_t)b->rate) / MIX_RATE;
         float g3, p3;
         spatial(b, &g3, &p3);
         float vol = db_to_amp(b->volume) * g_master * g3;
+        if (!b->debug_mixed) {
+            LOG("dsound: MIX first guest=%08x flags=%08x %dch/%dHz/%dbit vol=%d freq=%u loop=%d 3d=%d pos=(%.1f,%.1f,%.1f) listener=(%.1f,%.1f,%.1f) min=%.2f max=%.2f gain=%.6f pan=%.3f", b->guest, b->flags, b->channels, b->rate, b->bits, b->volume, b->freq, b->looping, b->mode3d, b->p3[0], b->p3[1], b->p3[2], g_lis.pos[0], g_lis.pos[1], g_lis.pos[2], b->dmin, b->dmax, g3, p3);
+            b->debug_mixed = 1;
+        }
         float lv = vol * (b->pan > 0 ? db_to_amp(-b->pan) : 1.0f);
         float rv = vol * (b->pan < 0 ? db_to_amp(b->pan) : 1.0f);
         if (b->flags & DSBCAPS_CTRL3D && b->channels == 1 && b->mode3d != 2) {  /* equal-power pan, centre = unity */
@@ -113,7 +167,9 @@ static void mix_cb(void *ud, Uint8 *stream, int len) {
     }
     SDL_UnlockMutex(g_mix_lock);
     for (int i = 0; i < 2 * frames; i++) {
-        if (out[i] > 1.0f) out[i] = 1.0f;
+        /* Never let one invalid 3D coordinate poison the entire output block. */
+        if (!isfinite(out[i])) out[i] = 0.0f;
+        else if (out[i] > 1.0f) out[i] = 1.0f;
         else if (out[i] < -1.0f) out[i] = -1.0f;
     }
 }
@@ -121,7 +177,11 @@ static void mix_cb(void *ud, Uint8 *stream, int len) {
 static void audio_open(void) {
     if (g_dev) return;
     g_mix_lock = SDL_CreateMutex();
-    SDL_AudioSpec want = {0}, have;
+    if (!g_mix_lock) {
+        LOG("audio: SDL_CreateMutex failed: %s (continuing silently)", SDL_GetError());
+        return;
+    }
+    SDL_AudioSpec want = {0}, have = {0};
     want.freq = MIX_RATE;
     want.format = AUDIO_F32SYS;
     want.channels = 2;
@@ -130,8 +190,13 @@ static void audio_open(void) {
     rt_host_affinity_begin();  /* SDL's audio thread runs no guest code */
     g_dev = SDL_OpenAudioDevice(NULL, 0, &want, &have, 0);
     rt_host_affinity_end();
-    if (!g_dev) LOG("audio: SDL_OpenAudioDevice failed: %s (continuing silently)", SDL_GetError());
-    else SDL_PauseAudioDevice(g_dev, 0);
+    if (!g_dev) {
+        LOG("audio: SDL_OpenAudioDevice failed: %s (continuing silently)", SDL_GetError());
+    } else {
+        LOG("audio: DirectSound mixer ready rate=%d format=%x channels=%u samples=%u",
+            have.freq, have.format, have.channels, have.samples);
+        SDL_PauseAudioDevice(g_dev, 0);
+    }
 }
 
 static uint32_t buf_register(DSBuf *b) {
@@ -211,7 +276,7 @@ SHIM(dsb_GetFormat) {
     DSBuf *b = B;
     uint32_t p = ARG(1);
     if (p) {
-        M16(p) = 1;
+        M16(p) = b->format_tag;
         M16(p + 2) = (uint16_t)b->channels;
         M32(p + 4) = (uint32_t)b->rate;
         M16(p + 12) = (uint16_t)(b->channels * b->bits / 8);
@@ -256,6 +321,8 @@ SHIM(dsb_Play) {
     SDL_LockMutex(g_mix_lock);
     b->playing = 1;
     b->looping = (ARG(3) & 1) != 0;
+    b->debug_mixed = 0;
+    { static unsigned nplay; if (nplay++ < 96) LOG("dsound: PLAY #%u guest=%08x size=%u ch=%d rate=%d bits=%d flags=%08x volume=%d loop=%d", nplay, b->guest, b->d->size, b->channels, b->rate, b->bits, b->flags, b->volume, b->looping); }
     SDL_UnlockMutex(g_mix_lock);
     RET(0, 4);
 }
@@ -270,7 +337,20 @@ SHIM(dsb_SetCurrentPosition) {
 SHIM(dsb_SetFormat) {
     DSBuf *b = B;
     uint32_t w = ARG(1);
-    if (w) { b->channels = M16(w + 2); b->rate = (int)M32(w + 4); b->bits = M16(w + 14); }
+    if (w) {
+        b->format_tag = M16(w);
+        b->channels = M16(w + 2);
+        b->rate = (int)M32(w + 4);
+        b->bits = M16(w + 14);
+        if (b->format_tag == 0xFFFE && M16(w + 16) >= 22) {
+            uint32_t subtype = M32(w + 24);
+            if (subtype == 1 || subtype == 3) b->format_tag = (uint16_t)subtype;
+        }
+        if (b->channels < 1 || b->channels > 8 ||
+            (b->bits != 8 && b->bits != 16 && b->bits != 24 && b->bits != 32) ||
+            (b->format_tag != 1 && !(b->format_tag == 3 && b->bits == 32)))
+            LOG("dsound: SetFormat unsupported tag=%u channels=%d bits=%d rate=%d", b->format_tag, b->channels, b->bits, b->rate);
+    }
     RET(0, 2);
 }
 SHIM(dsb_SetVolume) { B->volume = (int32_t)ARG(1); RET(0, 2); }
@@ -341,6 +421,7 @@ SHIM(d3b_SetAllParameters) {
     get3(p + 4, b->p3);
     b->dmin = MF32(p + 52); b->dmax = MF32(p + 56);
     b->mode3d = M32(p + 60);
+    { static unsigned n3; if (n3++ < 48) LOG("dsound: 3DBUFFER params #%u guest=%08x pos=(%.1f,%.1f,%.1f) min=%.2f max=%.2f mode=%u", n3, b->guest, b->p3[0], b->p3[1], b->p3[2], b->dmin, b->dmax, b->mode3d); }
     U3;
     RET(0, 3);
 }
@@ -352,7 +433,10 @@ SHIM(d3b_SetMinDistance) { DSBuf *b = hcom_host(ARG(0)); L3; b->dmin = ARGF(1); 
 SHIM(d3b_SetMode) { DSBuf *b = hcom_host(ARG(0)); L3; b->mode3d = ARG(1); U3; RET(0, 3); }
 SHIM(d3b_SetPosition) {
     DSBuf *b = hcom_host(ARG(0));
-    L3; b->p3[0] = ARGF(1); b->p3[1] = ARGF(2); b->p3[2] = ARGF(3); U3;
+    float x = audio_coord_sanitize(ARGF(1));
+    float y = audio_coord_sanitize(ARGF(2));
+    float z = audio_coord_sanitize(ARGF(3));
+    L3; b->p3[0] = x; b->p3[1] = y; b->p3[2] = z; U3;
     RET(0, 5);
 }
 SHIM(d3b_SetVelocity) { RET(0, 5); }
@@ -391,10 +475,11 @@ SHIM(d3l_SetAllParameters) {
     L3;
     get3(p + 4, g_lis.pos); get3(p + 16, g_lis.vel); get3(p + 28, g_lis.front); get3(p + 40, g_lis.top);
     g_lis.dist_factor = MF32(p + 52); g_lis.rolloff = MF32(p + 56); g_lis.doppler = MF32(p + 60);
+    { static unsigned nl; if (nl++ < 32) LOG("dsound: LISTENER params #%u pos=(%.1f,%.1f,%.1f) front=(%.2f,%.2f,%.2f) top=(%.2f,%.2f,%.2f) distance=%.4f rolloff=%.3f doppler=%.3f", nl, g_lis.pos[0],g_lis.pos[1],g_lis.pos[2],g_lis.front[0],g_lis.front[1],g_lis.front[2],g_lis.top[0],g_lis.top[1],g_lis.top[2],g_lis.dist_factor,g_lis.rolloff,g_lis.doppler); }
     U3;
     RET(0, 3);
 }
-SHIM(d3l_SetDistanceFactor) { g_lis.dist_factor = ARGF(1); RET(0, 3); }
+SHIM(d3l_SetDistanceFactor) { g_lis.dist_factor = ARGF(1); LOG("dsound: LISTENER distance factor %.6f",g_lis.dist_factor); RET(0, 3); }
 SHIM(d3l_SetDopplerFactor) { g_lis.doppler = ARGF(1); RET(0, 3); }
 SHIM(d3l_SetOrientation) {
     L3;
@@ -402,7 +487,23 @@ SHIM(d3l_SetOrientation) {
     U3;
     RET(0, 8);
 }
-SHIM(d3l_SetPosition) { L3; for (int i = 0; i < 3; i++) g_lis.pos[i] = ARGF(1 + i); U3; RET(0, 5); }
+SHIM(d3l_SetPosition) {
+    float raw[3] = {ARGF(1), ARGF(2), ARGF(3)};
+    float pos[3] = {audio_coord_sanitize(raw[0]), audio_coord_sanitize(raw[1]), audio_coord_sanitize(raw[2])};
+    L3;
+    for (int i = 0; i < 3; i++) g_lis.pos[i] = pos[i];
+    {
+        static unsigned nl;
+        if (nl++ < 32) {
+            if (raw[0] != pos[0] || raw[1] != pos[1] || raw[2] != pos[2])
+                LOG("dsound: LISTENER ignored invalid position (%.3g,%.3g,%.3g); using (%.1f,%.1f,%.1f)", raw[0],raw[1],raw[2],pos[0],pos[1],pos[2]);
+            else
+                LOG("dsound: LISTENER position #%u (%.1f,%.1f,%.1f)",nl,pos[0],pos[1],pos[2]);
+        }
+    }
+    U3;
+    RET(0, 5);
+}
 SHIM(d3l_SetRolloffFactor) { L3; g_lis.rolloff = ARGF(1); U3; RET(0, 3); }
 SHIM(d3l_SetVelocity) { RET(0, 5); }
 SHIM(d3l_CommitDeferredSettings) { RET(0, 1); }
@@ -428,26 +529,53 @@ SHIM(ds_CreateSoundBuffer) {
     b->d->refs = 1;
     b->flags = M32(desc + 4);
     b->primary = (b->flags & 1) != 0;
-    b->channels = 2; b->bits = 16; b->rate = 44100;
+    b->channels = 2; b->bits = 16; b->rate = 44100; b->format_tag = 1;
     b->dmin = 1.0f; b->dmax = 1e9f;  /* DS3D_DEFAULTMINDISTANCE / MAXDISTANCE */
     uint32_t wfx = M32(desc + 16);
-    if (wfx) { b->channels = M16(wfx + 2); b->rate = (int)M32(wfx + 4); b->bits = M16(wfx + 14); }
+    if (wfx) {
+        b->format_tag = M16(wfx);
+        b->channels = M16(wfx + 2);
+        b->rate = (int)M32(wfx + 4);
+        b->bits = M16(wfx + 14);
+        /* WAVE_FORMAT_EXTENSIBLE stores the actual subtype GUID at +24. */
+        if (b->format_tag == 0xFFFE && M16(wfx + 16) >= 22) {
+            uint32_t subtype = M32(wfx + 24);
+            if (subtype == 1 || subtype == 3) b->format_tag = (uint16_t)subtype;
+        }
+    }
+    if (b->channels < 1 || b->channels > 8 ||
+        (b->bits != 8 && b->bits != 16 && b->bits != 24 && b->bits != 32) ||
+        (b->format_tag != 1 && !(b->format_tag == 3 && b->bits == 32))) {
+        LOG("dsound: unsupported PCM format tag=%u channels=%d bits=%d rate=%d", b->format_tag, b->channels, b->bits, b->rate);
+    }
     if (!b->primary) {
         b->d->size = M32(desc + 8);
         b->d->data = gmalloc(b->d->size ? b->d->size : 16);
         memset(MEM + b->d->data, b->bits == 8 ? 0x80 : 0, b->d->size);
     }
-    TRACE("dsound: buffer %u bytes %dch %dHz %dbit flags %x", b->d->size, b->channels, b->rate, b->bits, b->flags);
+    { static unsigned ncreate; if (ncreate++ < 96) LOG("dsound: CREATE #%u size=%u tag=%u ch=%d rate=%d bits=%d flags=%08x primary=%d", ncreate, b->d->size, b->format_tag, b->channels, b->rate, b->bits, b->flags, b->primary); }
     M32(ARG(2)) = buf_register(b);
     RET(0, 4);
 }
 SHIM(ds_GetCaps) {
     uint32_t p = ARG(1);
+    if (!p) {
+        LOG("dsound: GetCaps rejected null output pointer");
+        RET(0x80070057u, 2); /* E_INVALIDARG */
+    }
     uint32_t sz = M32(p);
+    /* DSCAPS is 0x60 bytes. The old code trusted dwSize blindly, so a bad
+     * guest size could underflow (sz - 4) or memset across the caller's stack
+     * frame, tripping the game's /GS cookie during startup. */
+    if (sz < 4 || sz > 0x60) {
+        LOG("dsound: GetCaps rejected invalid dwSize=%u ptr=%08x", sz, p);
+        RET(0x80070057u, 2); /* E_INVALIDARG */
+    }
     memset(MEM + p + 4, 0, sz - 4);
-    M32(p + 4) = 0x00000F5F; /* continuous rate, 8/16 bit, mono/stereo, secondary */
-    M32(p + 8) = 100;
-    M32(p + 12) = 200000;
+    if (sz >= 8)  M32(p + 4) = 0x00000F5F; /* continuous rate, 8/16 bit, mono/stereo, secondary */
+    if (sz >= 12) M32(p + 8) = 100;
+    if (sz >= 16) M32(p + 12) = 200000;
+    TRACE("dsound: GetCaps dwSize=%u", sz);
     RET(0, 2);
 }
 SHIM(ds_DuplicateSoundBuffer) {
@@ -475,9 +603,9 @@ static const ShimFn k_ds_fns[] = {
 
 SHIM(DirectSoundCreate8) {
     static int init;
-#ifdef GAME_OBLIVION
-    /* Sound is switched off for now (the game then runs without audio).
-     * Remove this block to re-enable DirectSound. */
+#if defined(GAME_OBLIVION) && !defined(OBLIVIOS_ENABLE_DIRECTSOUND)
+    /* Keep the upstream safety switch available for non-iOS builds. iOS
+     * enables the tested SDL/CoreAudio-backed software mixer explicitly. */
     if (ARG(1)) M32(ARG(1)) = 0;
     LOG("DirectSoundCreate: sound disabled (DSERR_NODRIVER)");
     RET(0x88780078u, 3);
@@ -491,7 +619,7 @@ SHIM(DirectSoundCreate8) {
         init = 1;
     }
     M32(ARG(1)) = hcom_new(&k_ds8, NULL);
-    LOG("DirectSoundCreate8");
+    LOG("DirectSoundCreate8: enabled");
     RET(0, 3);
 }
 

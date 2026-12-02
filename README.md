@@ -1,67 +1,99 @@
-# The Elder Scrolls IV: Oblivion (PC, 2006) for Android
+# Oblivios
 
-An unofficial "native" Android port of the original 2006 PC version of *The Elder Scrolls IV: Oblivion* (not Remastered). It should run on any arm64 phone with Vulkan 1.1 and is tested on a Snapdragon device with an Adreno 610 GPU (Retroid Pocket Duo Lite, if anyone is curious).
+**An unofficial ARM64 iOS port of The Elder Scrolls IV: Oblivion (2006 PC release, not Oblivion Remastered).**
 
-This repository contains no game code or data. You need your own copy of the PC game, which is used as a basis for the recompilation. Tested using 1.2.0.416 from both Steam and disc installs. 
+Oblivios is a work-in-progress port of the original PC game to iPhone and iPad. This repository and its build pipeline target **iOS only**. Android APK builds are not supported or maintained here.
 
-Non-OBSE mods and DLC are supported by default.
+> This project does not include the game executable, game data, saves, or a complete game installation. You must provide files from your own legally obtained copy.
 
-Discord: http://discord.gg/df3cK2JCqs
+## Current release
 
-### Expect crashes, this is an early WIP build!
+**0.6 - Build 36 - DXVK / MoltenVK**
 
-Youtube link below:
+- Windows-hosted iOS build and IPA packaging completed.
+- The package is unsigned and must be signed for installation.
+- Build 36 restores the known-good Build 32 graphics path and contains a targeted DirectSound spatial-audio safety patch.
+- Build 36 has not yet been verified on a physical iPhone after that audio patch. Audio is not claimed to be fixed.
 
-<div align="center">
-  <a href="https://www.youtube.com/watch?v=cWujRxtQTP0">
-    <img src="https://img.youtube.com/vi/cWujRxtQTP0/maxresdefault.jpg" width="75%">
-  </a>
-</div>
+[Download Build 36 from GitHub Releases](https://github.com/InfernumCat/OBLIVION-IOS/releases/tag/ios-v0.6-build36)
 
-## Controls (controller)
-| Button | Action |
+## Platform and architecture
+
+- **Platform:** iOS ARM64, minimum iOS 27.0
+- **Build host:** Windows, using a local iPhoneOS SDK and LLVM/Clang toolchain
+- **Graphics:** Direct3D 9 -> DXVK -> MoltenVK -> Metal
+- **Audio:** SDL/CoreAudio output with a DirectSound software mixer
+- **Input:** virtual XInput-compatible controls, multitouch movement/look controls, and UIKit haptics
+- **Bundle ID:** `com.oblivion.port`
+- **App executable:** `OblivionLauncher`
+
+Some source directories retain their original Android-oriented names because Oblivios reuses SDL2 and DXVK code. They are shared implementation sources, not a supported Android application target.
+
+The DXMT and standalone D3D9-to-Metal experiments are not part of the Build 36 release and are not documented as production-ready backends.
+
+## Build locally on Windows
+
+The project is built locally on Windows; a Mac or Mac CI runner is not required by this workflow. Install/configure the Windows iOS SDK, LLVM/Clang, CMake and Ninja used by the project.
+
+Build the next DXVK-based iOS version:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File tools/build-ios-windows.ps1 `
+  -D3D9Backend DXVK `
+  -BuildNumber 37 `
+  -BuildDir build/ios-windows-oblivios-next `
+  -Jobs 8 `
+  -NoPackage
+```
+
+After verifying the app bundle, package the unsigned IPA:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File tools/build-ios-windows.ps1 `
+  -D3D9Backend DXVK `
+  -BuildNumber 37 `
+  -BuildDir build/ios-windows-oblivios-next `
+  -Jobs 8 `
+  -ForcePackage
+```
+
+Unsigned IPAs are not directly installable. Sign the package with your own Apple signing identity and install it using a compatible sideloading workflow.
+
+## Game files
+
+Use your own legally obtained PC copy of the original 2006 release. Copy the required game files to the app's game-data location as described by the launcher. Do not commit or distribute `Data/` folders, BSA archives, game executables, DLLs, saves, or device Documents snapshots.
+
+## Controls
+
+| Input | Action |
 |---|---|
-| Left stick / right stick | Move / look |
+| Left stick | Move |
+| Right trackpad | Look / camera; short tap clicks |
 | A | Activate |
 | B | Menu / journal |
 | X | Ready weapon |
 | Y | Jump |
-| LB | Run (hold Shift; walks while Always Run is on) |
+| LB | Run |
 | RB | Cast spell |
 | LT / RT | Block / attack |
 | L3 / R3 | Sneak / change camera |
-| D-pad | Hotkeys 1 to 4 |
+| D-pad | Hotkeys 1-4 |
 | Back / Start | Wait / pause |
 
-## Build
-**Windows:** run `build_windows.bat C:\path\to\OblivionFolder` (does steps 2-4 below with `tools/regen_gen.py`, no WSL needed; set `ANDROID_HOME` first). Linux/macOS: `python3 tools/regen_gen.py GAME` or `tools/regen_gen.sh GAME`.
+Controls and layout are still being tuned on-device.
 
-1. Put in one folder `GAME`: `Oblivion.exe`, `d3dx9_27.dll` (32-bit, DirectX June 2010 redist), `binkw32.dll`.
-2. `pip install capstone==5.0.9 pefile==2024.8.26`, then `tools/regen_gen.sh GAME` (discovery takes minutes, not hours; lifting ~10 min; ~190 MB of C for the exe).
-3. `python3 tools/check_imports.py GAME/Oblivion.exe GAME/d3dx9_27.dll GAME/binkw32.dll` - anything listed has no shim.
-4. `cd android && ./gradlew assembleDebug -PndkVersion=29.0.14206865` (JDK 17, SDK 34, CMake 3.22.1, NDK r27+).
-5. Copy the whole Oblivion folder (with `Data/`, the two DLLs) to the phone and choose it in the app.
+## Known status
 
-## Known gaps
-- **Expect crashes.** `port/log.txt` lists imports with no shim and any `rt_unimpl` trap.
-- 271 of 48,462 discovered functions were rejected by the lifter (data mis-decoded as code, segment-register/BCD instructions); check `rejected` output of `lift.py`.
-- Default key bindings are Oblivion's PC defaults.
-- Mouse wheel zoom works only with a physical mouse. No gamepad rumble, no 4 GB patch/OBSE support.
+- Build 32 is the last user-confirmed graphics baseline.
+- Build 36 has passed Windows build, IPA ZIP integrity, and ARM64 package checks.
+- Physical-device verification of Build 36 is pending.
+- The DirectSound/COM audio path remains under investigation.
+- This is experimental software; crashes, missing sounds, and rendering issues are expected.
 
-# Instructions
+## Upstream and legal
 
-## Game files you need
+Oblivios continues the iOS work based on the original [TTOM Android static-recompilation project](https://github.com/ttom795/Oblivion_Android). This repository is an independent, unofficial project and is not affiliated with or endorsed by Bethesda or ZeniMax.
 
-Everything comes from your own PC install of *The Elder Scrolls IV: Oblivion* (2006). Tested using 1.2.0.416 from Steam and disc installs.
+The Elder Scrolls, Oblivion, Bethesda and related marks and game assets belong to their respective owners. Third-party components retain their own licenses; see the license files in their source directories.
 
-TODO: List
-
-- Steam Oblivion folder
-- d3dx9_27.dll
-
-## Legal
-The Elder Scrolls, Oblivion, Bethesda and all related names and assets belong to their respective owners. This project is not affiliated with or endorsed by them. Do not redistribute anything produced from the game or game files. Third-party code keeps its own licenses: SDL2 (zlib) in `android/app/jni/SDL2`, dxvk-native (zlib) in `android/app/jni/dxvk`.
-
-## iOS port work (experimental)
-
-The iOS port has its own current workflow and status. AI agents/developers continuing that work must start with [AGENT_HANDOFF.md](AGENT_HANDOFF.md), then read [PORT_IOS_INVESTIGATION.md](PORT_IOS_INVESTIGATION.md) and [IOS_WINDOWS_BUILD.md](IOS_WINDOWS_BUILD.md). The iOS device logging workflow is documented in [tools/README-iphone-logging.md](tools/README-iphone-logging.md). These documents contain the current local Windows ARM64 build route, unsigned IPA/self-signing constraints, diagnostic collection boundaries, and latest SIGBUS investigation. The Android `build_windows.bat` instructions above are not the iOS build procedure.
+**No project-wide open-source license has been assigned yet.** Public visibility does not grant permission to reuse or redistribute this project's code. Do not assume a license until one is added.

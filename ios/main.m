@@ -1,16 +1,25 @@
+#include "native/metal_d3d9/LBMetalD3D9Experiment.h"
 #import <UIKit/UIKit.h>
 #define SDL_MAIN_HANDLED
 #include <SDL_main.h>
+#include <stdlib.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <string.h>
 #include "IOSBridge.h"
+#import "LauncherSettings.h"
 #include "native/LBMetalProbe.h"
 
 extern int lb_runtime_main(int argc, char **argv);
 
 static UIWindow *gDebugWindow;
 static UILabel *gDebugLabel;
+static int g_sceneActive = 0;
+
+
+void LBSetDebugStatusLabel(UILabel *label) {
+    gDebugLabel = label;
+}
 
 static NSString *LBDocumentsPath(void) {
     return [NSHomeDirectory() stringByAppendingPathComponent:@"Documents"];
@@ -78,6 +87,28 @@ void LBSetStageFromSDL(const char *stage) {
     LBSetStage(stage ? [NSString stringWithUTF8String:stage] : @"SDL STAGE NULL");
 }
 
+/* Called by SDL only after its UIKit window has actually been shown. */
+void LBUIKitSDLWindowDidShow(void) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        id appDelegate = UIApplication.sharedApplication.delegate;
+        UIWindow *sdlWindow = nil;
+        if ([appDelegate respondsToSelector:@selector(window)]) {
+            sdlWindow = [appDelegate window];
+        }
+        if (!sdlWindow) {
+            LBStartupLog(@"SDL WINDOW DID SHOW callback: delegate window unavailable");
+            return;
+        }
+        [sdlWindow makeKeyAndVisible];
+        [sdlWindow.rootViewController.view setNeedsLayout];
+        [sdlWindow.rootViewController.view layoutIfNeeded];
+        if (gDebugWindow && gDebugWindow != sdlWindow) {
+            gDebugWindow.hidden = YES;
+        }
+        LBStartupLog(@"SDL WINDOW DID SHOW callback: bootstrap hidden; SDL key");
+    });
+}
+
 @interface OblivionSceneDelegate : UIResponder <UIWindowSceneDelegate>
 @property(nonatomic, strong) UIWindow *window;
 @end
@@ -118,12 +149,39 @@ void LBSetStageFromSDL(const char *stage) {
 }
 
 - (void)sceneDidBecomeActive:(UIScene *)scene {
-    (void)scene;
+    g_sceneActive = 1;
     LBSetStage(@"SCENE ACTIVE");
+
+    /* Keep the bootstrap window available for IOSBridge's folder picker.
+     * Once SDL has created its real window, give it the foreground and hide
+     * the bootstrap window so it cannot cover the game on scene activation. */
+    id appDelegate = UIApplication.sharedApplication.delegate;
+    UIWindow *sdlWindow = nil;
+    if ([appDelegate respondsToSelector:@selector(window)]) {
+        sdlWindow = [appDelegate window];
+    }
+
+    if (sdlWindow && sdlWindow.windowScene == scene) {
+        [sdlWindow makeKeyAndVisible];
+        [sdlWindow.rootViewController.view setNeedsLayout];
+        [sdlWindow.rootViewController.view layoutIfNeeded];
+        if (gDebugWindow && gDebugWindow != sdlWindow) {
+            gDebugWindow.hidden = YES;
+        }
+        LBStartupLog(@"SCENE ACTIVE: SDL WINDOW RESTORED; BOOTSTRAP HIDDEN");
+    } else {
+        if (gDebugWindow && gDebugWindow.windowScene == scene) {
+            gDebugWindow.hidden = NO;
+            [gDebugWindow makeKeyAndVisible];
+        }
+        LBStartupLog(@"SCENE ACTIVE: SDL WINDOW NOT READY; BOOTSTRAP KEPT");
+    }
 }
 
 - (void)sceneWillResignActive:(UIScene *)scene {
     (void)scene;
+    /* Publish before SDL/UIKit teardown so DXVK stops issuing GPU work. */
+    g_sceneActive = 0;
     LBStartupLog(@"SCENE RESIGN ACTIVE");
 }
 
@@ -157,6 +215,10 @@ int ios_launcher_main(int argc, char *argv[]) {
 
     /* Bring up native Metal independently of the legacy DXVK path. */
     int metalProbeOK = ios_metal_probe_run();
+#ifdef LB_METAL_D3D9_EXPERIMENT_AUTORUN
+    int metalD3D9SPIRVOK = ios_metal_d3d9_spirv_triangle_test();
+    LBStartupLog([NSString stringWithFormat:@"METAL D3D9 SPIRV TEST %@", metalD3D9SPIRVOK ? @"PASS" : @"FAIL"]);
+#endif
     LBStartupLog([NSString stringWithFormat:@"NATIVE METAL PROBE %@", metalProbeOK ? @"PASS" : @"FAIL"]);
 
     g_importFinished = false;
@@ -203,6 +265,25 @@ int ios_launcher_main(int argc, char *argv[]) {
         LBSetStage(@"GAME FOLDER VALIDATION FAILED");
         return 1;
     }
+
+    /* SDL calls ios_launcher_main from its didFinishLaunching delayed selector.
+     * When a saved game folder exists, the picker path is skipped and the guest
+     * runtime can otherwise enter a blocking Win32 wait before UIKit has
+     * completed scene creation. Wait for the real foreground scene first. */
+    NSDate *sceneDeadline = [NSDate dateWithTimeIntervalSinceNow:15.0];
+    while (!g_sceneActive && [sceneDeadline timeIntervalSinceNow] > 0.0) {
+        @autoreleasepool {
+            [[NSRunLoop mainRunLoop] runMode:NSDefaultRunLoopMode
+                                 beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
+        }
+    }
+    if (!g_sceneActive) {
+        LBSetStage(@"WAITING FOR ACTIVE SCENE: RETRY ON NEXT LAUNCH");
+        LBStartupLog(@"RUNTIME START DEFERRED: UIKit scene did not become active within 15 seconds");
+        return 0;
+    }
+    LBStartupLog(@"RUNTIME START GATE: foreground scene is active");
+
     [NSUserDefaults.standardUserDefaults setObject:gamePath forKey:@"LBImportedOblivionPath"];
     [NSUserDefaults.standardUserDefaults synchronize];
 
@@ -215,6 +296,9 @@ int ios_launcher_main(int argc, char *argv[]) {
                                                                   error:&saveError];
     LBStartupLog([NSString stringWithFormat:@"SAVE DIRECTORY path=%@ ok=%@ error=%@",
                   savePath, saveOK ? @"YES" : @"NO", saveError.localizedDescription ?: @"none"]);
+
+    /* Let the player choose the D3D9 backbuffer mode before guest startup. */
+    LBShowLauncherSettings(savePath, gamePath);
 
     char savePathUtf8[4096] = {0};
     [savePath getCString:savePathUtf8 maxLength:sizeof(savePathUtf8) encoding:NSUTF8StringEncoding];
@@ -232,6 +316,19 @@ int ios_launcher_main(int argc, char *argv[]) {
         LBStartupLog([NSString stringWithFormat:@"RUNTIME LOG OPEN FAILED path=%@", runtimeLog]);
     }
 
+#if defined(LB_METAL_D3D9_TRACE_FRAMES) && LB_METAL_D3D9_TRACE_FRAMES > 0
+    /* Diagnostic-only: bounded trace, written to a fresh dedicated log. */
+    char traceRange[32];
+    snprintf(traceRange, sizeof(traceRange), "1:%d", LB_METAL_D3D9_TRACE_FRAMES);
+    NSString *tracePath = [LBLogsPath() stringByAppendingPathComponent:@"oblivion-d3d9-trace.log"];
+    setenv("LB_D3DTRACE_FILE", tracePath.fileSystemRepresentation, 1);
+    setenv("LB_D3DTRACE", traceRange, 1);
+    fprintf(stderr, "D3D9 TRACE ENABLED frames=%s\n", traceRange);
+#elif defined(LB_METAL_D3D9_TRACE_FIRST_120_FRAMES)
+    /* Legacy diagnostic mode; prefer LB_METAL_D3D9_TRACE_FRAMES (max 10). */
+    setenv("LB_D3DTRACE", "1:120", 1);
+    fprintf(stderr, "D3D9 TRACE ENABLED frames=1:120\n");
+#endif
     int result = lb_runtime_main(3, runtimeArgv);
     if (runtimeLogFile) fprintf(stderr, "RUNTIME RETURNED: %d\n", result);
     LBSetStage([NSString stringWithFormat:@"RUNTIME RETURNED: %d", result]);

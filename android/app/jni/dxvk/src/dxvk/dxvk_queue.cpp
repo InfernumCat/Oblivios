@@ -103,7 +103,10 @@ namespace dxvk {
       if (m_lastError != VK_ERROR_DEVICE_LOST) {
         std::lock_guard<dxvk::mutex> lock(m_mutexQueue);
 
-        if (entry.submit.cmdList != nullptr) {
+
+        if (m_stopped.load()) {
+          status = VK_ERROR_DEVICE_LOST;
+        } else if (entry.submit.cmdList != nullptr) {
           status = entry.submit.cmdList->submit(
             entry.submit.waitSync,
             entry.submit.wakeSync);
@@ -128,7 +131,7 @@ namespace dxvk {
       } else if (status == VK_ERROR_DEVICE_LOST || entry.submit.cmdList != nullptr) {
         Logger::err(str::format("DxvkSubmissionQueue: Command submission failed: ", status));
         m_lastError = status;
-        m_device->waitForIdle();
+        m_device->waitForIdleFromSubmissionThread();
       }
 
       m_submitQueue.pop();

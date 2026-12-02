@@ -193,14 +193,75 @@ void rt_call(CPU *c, uint32_t t) {
 /* Indirect call from recompiled code with a per-call-site cache: remember the
  * target's table entry (immutable, so one pointer is a consistent pair).
  * Imports and unknown targets take the normal path every time. */
+/* Diagnostic-only ring of recent indirect guest calls. */
+#define RT_IC_TRACE_CAP 64u
+typedef struct {
+    uint32_t seq;
+    uint32_t target, guest_ret, guest_esp;
+    uint32_t eax, ecx, edx, ebx, esi, edi;
+    uintptr_t host_fn, cache, cpu, guest_thread;
+    const char *thunk_name;
+} RtIcTrace;
+
+static RtIcTrace g_rt_ic_trace[RT_IC_TRACE_CAP];
+static uint32_t g_rt_ic_trace_next;
+
+static void rt_ic_trace_record(CPU *c, uint32_t target,
+                               uintptr_t host_fn, const char *thunk_name,
+                               const FnEntry **cache) {
+    uint32_t n = __atomic_fetch_add(&g_rt_ic_trace_next, 1, __ATOMIC_RELAXED);
+    RtIcTrace *r = &g_rt_ic_trace[n % RT_IC_TRACE_CAP];
+    __atomic_store_n(&r->seq, 0, __ATOMIC_RELAXED);
+    r->target = target;
+    r->guest_esp = c->r[4];
+    r->guest_ret = M32(c->r[4]);
+    r->eax = c->r[0]; r->ecx = c->r[1];
+    r->edx = c->r[2]; r->ebx = c->r[3];
+    r->esi = c->r[6]; r->edi = c->r[7];
+    r->host_fn = host_fn;
+    r->cache = (uintptr_t)cache;
+    r->thunk_name = thunk_name;
+    r->cpu = (uintptr_t)c;
+    r->guest_thread = (uintptr_t)c->thread;
+    __atomic_store_n(&r->seq, n + 1, __ATOMIC_RELEASE);
+}
+
+void rt_dump_ic_trace(void) {
+    uint32_t end = __atomic_load_n(&g_rt_ic_trace_next, __ATOMIC_ACQUIRE);
+    uint32_t start = end > RT_IC_TRACE_CAP ? end - RT_IC_TRACE_CAP : 0;
+    fprintf(stderr, "\n=== LAST INDIRECT GUEST CALLS (newest last) ===\n");
+    for (uint32_t n = start; n < end; n++) {
+        RtIcTrace *r = &g_rt_ic_trace[n % RT_IC_TRACE_CAP];
+        if (__atomic_load_n(&r->seq, __ATOMIC_ACQUIRE) != n + 1)
+            continue;
+        fprintf(stderr,
+            "IC[%u] target=%08x ret=%08x esp=%08x host_fn=%016llx cache=%016llx thunk=%s "
+            "cpu=%016llx thread=%016llx eax=%08x ecx=%08x edx=%08x ebx=%08x esi=%08x edi=%08x\n",
+            n, r->target, r->guest_ret, r->guest_esp,
+            (unsigned long long)r->host_fn, (unsigned long long)r->cache,
+            r->thunk_name ? r->thunk_name : "-",
+            (unsigned long long)r->cpu, (unsigned long long)r->guest_thread,
+            r->eax, r->ecx, r->edx, r->ebx, r->esi, r->edi);
+    }
+}
+
 void rt_call_ic(CPU *c, uint32_t t, const FnEntry **cache) {
+    const FnEntry *e = NULL;
+    uintptr_t host_fn = 0;
+    const char *thunk_name = NULL;
     if (t < GUEST_THUNK_BASE) {
-        const FnEntry *e = lookup_entry(t);
-        if (e) {
-            __atomic_store_n(cache, e, __ATOMIC_RELAXED);
-            e->fn(c);
-            return;
-        }
+        e = lookup_entry(t);
+        if (e) host_fn = (uintptr_t)e->fn;
+    } else {
+        uint32_t i = (t - GUEST_THUNK_BASE) / 4;
+        if (i < __atomic_load_n(&g_nthunks, __ATOMIC_ACQUIRE))
+            host_fn = (uintptr_t)g_thunks[i].fn, thunk_name = g_thunks[i].name;
+    }
+    rt_ic_trace_record(c, t, host_fn, thunk_name, cache);
+    if (e) {
+        __atomic_store_n(cache, e, __ATOMIC_RELAXED);
+        e->fn(c);
+        return;
     }
     rt_call(c, t);
 }

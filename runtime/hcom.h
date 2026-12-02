@@ -35,11 +35,24 @@ static inline uint32_t hcom_new(HComClass *k, void *host) {
     return g;
 }
 
-static inline void *hcom_host(uint32_t g) { return g ? g_hcom_slots[M32(g + 8)] : NULL; }
+static inline void *hcom_host(uint32_t g) {
+    if (!g) return NULL;
+    uint32_t slot = M32(g + 8);
+    if (!slot || slot >= HCOM_MAX) return NULL;
+    return g_hcom_slots[slot];
+}
 
 /* AddRef/Release helpers; release returns 1 when the object died. */
-static inline uint32_t hcom_addref(uint32_t g) { return ++M32(g + 4); }
+static inline uint32_t hcom_addref(uint32_t g) { return g ? ++M32(g + 4) : 0; }
 static inline int hcom_release(uint32_t g, uint32_t *left) {
+    /* Be defensive: some guest teardown paths issue Release on an optional
+     * DirectSound 3D interface after its owner has already gone away. */
+    if (!g) { if (left) *left = 0; return 0; }
+    uint32_t slot = M32(g + 8);
+    if (!slot || slot >= HCOM_MAX || !g_hcom_slots[slot]) {
+        if (left) *left = 0;
+        return 0;
+    }
     uint32_t r = --M32(g + 4);
     if (left) *left = r;
     if (r == 0) {

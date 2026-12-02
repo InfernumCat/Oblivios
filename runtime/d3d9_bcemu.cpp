@@ -133,18 +133,40 @@ void bc_forget(void *obj) {
 }
 
 void B_IDirect3D9_CheckDeviceFormat(CPU *c) {
-    auto *d3d = (IDirect3D9 *)com_host(ARG(0));
-    uint32_t check = ARG(6);
-    if (is_dxt(check) && ARG(4) == 0 && bc_emulating(d3d)) {
-#if defined(__IPHONEOS__)
-        LOG("IOS_D3D CheckDeviceFormat adapter=%u devtype=%u adapterfmt=%08x usage=%08x type=%u checkfmt=%08x -> emulated OK", ARG(1), ARG(2), ARG(3), ARG(4), ARG(5), check);
+    const uint32_t guest_self = ARG(0);
+    auto *d3d = (IDirect3D9 *)com_host(guest_self);
+    const uint32_t adapter = ARG(1), devtype = ARG(2), adapterfmt = ARG(3);
+    const uint32_t usage = ARG(4), resource_type = ARG(5), check = ARG(6);
+#if defined(LB_IOS)
+    LOG("IOS_D3D CheckDeviceFormat ENTER guest=%08x host=%p args=%u,%u,%08x,%08x,%u,%08x decided=%u emulate=%u",
+        guest_self, (void *)d3d, adapter, devtype, adapterfmt, usage, resource_type, check,
+        (unsigned)g_decided, (unsigned)g_emulate);
 #endif
-        RET(D3D_OK, 7);
+    if (!d3d) {
+#if defined(LB_IOS)
+        LOG("IOS_D3D CheckDeviceFormat ABORT: guest COM object has no host interface");
+#endif
+        RET(D3DERR_INVALIDCALL, 7);
     }
-    HRESULT hr = d3d->CheckDeviceFormat(ARG(1), (D3DDEVTYPE)ARG(2), (D3DFORMAT)ARG(3), ARG(4),
-                                        (D3DRESOURCETYPE)ARG(5), (D3DFORMAT)check);
-#if defined(__IPHONEOS__)
-    LOG("IOS_D3D CheckDeviceFormat adapter=%u devtype=%u adapterfmt=%08x usage=%08x type=%u checkfmt=%08x -> %08x", ARG(1), ARG(2), ARG(3), ARG(4), ARG(5), check, (uint32_t)hr);
+    if (is_dxt(check) && usage == 0) {
+        const bool emulate = bc_emulating(d3d);
+#if defined(LB_IOS)
+        LOG("IOS_D3D CheckDeviceFormat BC decision=%u checkfmt=%08x", (unsigned)emulate, check);
+#endif
+        if (emulate) {
+#if defined(LB_IOS)
+            LOG("IOS_D3D CheckDeviceFormat -> emulated OK");
+#endif
+            RET(D3D_OK, 7);
+        }
+    }
+#if defined(LB_IOS)
+    LOG("IOS_D3D CheckDeviceFormat CALL host=%p", (void *)d3d);
+#endif
+    HRESULT hr = d3d->CheckDeviceFormat(adapter, (D3DDEVTYPE)devtype, (D3DFORMAT)adapterfmt, usage,
+                                        (D3DRESOURCETYPE)resource_type, (D3DFORMAT)check);
+#if defined(LB_IOS)
+    LOG("IOS_D3D CheckDeviceFormat RETURN host=%p -> %08x", (void *)d3d, (uint32_t)hr);
 #endif
     RET((uint32_t)hr, 7);
 }

@@ -125,6 +125,9 @@ namespace dxvk {
     /// Works around a game bug in Halo CE where it gives cube textures to 2d/volume samplers
     bool forceSamplerTypeSpecConstants;
 
+    /// Give 2D, 3D and cube samplers distinct descriptor slots on MoltenVK.
+    bool deAliasedSamplers;
+
     /// Forces an MSAA level on the swapchain
     int32_t forceSwapchainMSAA;
 

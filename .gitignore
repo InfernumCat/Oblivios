@@ -1,9 +1,24 @@
-# Generated from the game's executable: never commit (see README.md)
+# Local IDE state
+/.vs/
+
+# Generated builds and packaged releases (publish IPA as a GitHub Release asset)
+/build/
+/dist/*.ipa
+/android/.gradle/
+/android/build/
+/android/app/build/
+/android/app/.cxx/
+/android/local.properties
+/desktop/build/
+
+# Generated game recompilation data
 /gen/
 /analysis/
 /Oblivion/
-/.jdk/
-# Game files
+/gen_candidate/
+/gen_experimental/
+
+# Game files, private saves and runtime diagnostics
 *.esm
 *.esp
 *.bsa
@@ -11,27 +26,42 @@
 *.exe
 *.dll
 *.bik
-*.ico
-# Saves and logs copied off a phone
-save/
-/port/
-log.txt
-# Your own exe and DLLs, if kept next to the repo
-GAME/
-# Build outputs (APKs go on GitHub Releases as assets, not in git)
 *.apk
-/build/
-android/.gradle/
-android/build/
-android/app/build/
-android/app/.cxx/
-android/local.properties
-tools/__pycache__/
-desktop/build/
-
-# Local iPhone diagnostic logs and portable host tools (may contain private device data)
+/save/
+/Saves/
+/GAME/
+/port/
 /logs/
-/tools/libimobiledevice/
+/task/
+/_d3d9.log
+/oblivion-runtime*.log
+/oblivion-startup*.log
+log.txt
 
-# Local PlumeImpactor/Impactor binary
+# Local tools and private SDK material
+/tools/libimobiledevice/
 /tools/impactor/
+/third_party/llvm-project/
+/third_party/dxmt/
+/ios/native/dxmt/
+/ios/native/metal_d3d9/
+/tools/build-dxmt-ios-windows.ps1
+/tools/patch_dxmt_oblivios.py
+/tools/patch_dxmt_oblivios_cmake.py
+/tools/patch_dxmt_oblivios_runtime.py
+/tools/build-ios-experimental.ps1
+/tools/build_experimental_gen.py
+/task/research_madeira/
+/task/research_playport/
+tools/__pycache__/
+
+# Local logs, artwork source and experimental patch scripts
+/oblivion-runtime*.log*
+/oblivion-startup*.log*
+/_d3d9.log
+/icon.jpg
+/the-elder-scrolls-4-oblivion-cover.jpg
+/tools/patch_build36_audio_sanitize.py
+/tools/patch_build36_audio_nan_guard.py
+/tools/restore_build32_source_for_build36.py
+/tools/restore_build32_dxvk_queue.py

@@ -763,9 +763,28 @@ namespace dxvk {
       m_module.decorateDescriptorSet(sampler.varId, 0);
       m_module.decorateBinding      (sampler.varId, bindingId);
 
-      // Alias the alternate color/depth path to the same descriptor variable.
+      if (m_moduleInfo.options.deAliasedSamplers) {
+        // This texture dimension owns its own Metal texture binding.
+        uint32_t vBound = m_module.specConstBool(true);
+        m_module.decorateSpecId(vBound, bindingId);
+        m_module.setDebugName(vBound,
+          str::format("s", idx, suffix, depth ? "_shadow" : "", "_bound").c_str());
+        m_variantBoundConsts.push_back(vBound);
+
+        DxvkResourceSlot resource;
+        resource.slot   = bindingId;
+        resource.type   = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+        resource.view   = viewType;
+        resource.access = VK_ACCESS_SHADER_READ_BIT;
+        m_resourceSlots.push_back(resource);
+      }
+
+      // This revision already shares color/depth variables per dimension.
       otherSampler = sampler;
     };
+
+    m_variantBoundConsts.clear();
+    const uint32_t deAliased = m_moduleInfo.options.deAliasedSamplers ? 1u : 0u;
 
     const uint32_t binding = computeResourceSlotId(m_programInfo.type(),
       DxsoBindingType::Image,
@@ -777,11 +796,13 @@ namespace dxvk {
       DxsoSamplerType samplerType = 
         SamplerTypeFromTextureType(type);
 
-      DclSampler(idx, binding, samplerType, false, implicit);
+      const uint32_t variantBinding = binding
+        + deAliased * samplerTypeVariant(uint32_t(samplerType));
+      DclSampler(idx, variantBinding, samplerType, false, implicit);
 
       if (samplerType != SamplerTypeTexture3D) {
-        // We could also be depth compared!
-        DclSampler(idx, binding, samplerType, true, implicit);
+        // The local compiler aliases color/depth for this same dimension.
+        DclSampler(idx, variantBinding, samplerType, true, implicit);
       }
     }
     else {
@@ -790,27 +811,41 @@ namespace dxvk {
       for (uint32_t i = 0; i < SamplerTypeCount; i++) {
         auto samplerType = static_cast<DxsoSamplerType>(i);
 
-        DclSampler(idx, binding, samplerType, false, implicit);
+        const uint32_t variantBinding = binding
+          + deAliased * samplerTypeVariant(uint32_t(samplerType));
+        DclSampler(idx, variantBinding, samplerType, false, implicit);
 
         if (samplerType != SamplerTypeTexture3D)
-          DclSampler(idx, binding, samplerType, true, implicit);
+          DclSampler(idx, variantBinding, samplerType, true, implicit);
       }
     }
 
     DxsoSampler& sampler = m_samplers[idx];
-    sampler.boundConst = m_module.specConstBool(true);
     sampler.type = type;
-    m_module.decorateSpecId(sampler.boundConst, binding);
-    m_module.setDebugName(sampler.boundConst,
-      str::format("s", idx, "_bound").c_str());
 
-    // Store descriptor info for the shader interface
-    DxvkResourceSlot resource;
-    resource.slot   = binding;
-    resource.type   = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-    resource.view   = implicit ? VK_IMAGE_VIEW_TYPE_MAX_ENUM : viewType;
-    resource.access = VK_ACCESS_SHADER_READ_BIT;
-    m_resourceSlots.push_back(resource);
+    if (m_moduleInfo.options.deAliasedSamplers) {
+      // The sampler is considered bound if any dimension variant is bound.
+      uint32_t boundConst = 0;
+      uint32_t boolType = m_module.defBoolType();
+      for (uint32_t sc : m_variantBoundConsts) {
+        boundConst = boundConst != 0
+          ? m_module.opLogicalOr(boolType, boundConst, sc)
+          : sc;
+      }
+      sampler.boundConst = boundConst;
+    } else {
+      sampler.boundConst = m_module.specConstBool(true);
+      m_module.decorateSpecId(sampler.boundConst, binding);
+      m_module.setDebugName(sampler.boundConst,
+        str::format("s", idx, "_bound").c_str());
+
+      DxvkResourceSlot resource;
+      resource.slot   = binding;
+      resource.type   = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+      resource.view   = implicit ? VK_IMAGE_VIEW_TYPE_MAX_ENUM : viewType;
+      resource.access = VK_ACCESS_SHADER_READ_BIT;
+      m_resourceSlots.push_back(resource);
+    }
   }
 
 

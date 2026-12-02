@@ -475,6 +475,13 @@ namespace dxvk {
      * used by the GPU can be safely destroyed.
      */
     void waitForIdle();
+
+    /**
+     * Waits for submitted Vulkan work from the submission worker itself.
+     * Unlike waitForIdle(), this must not synchronize the submission queue,
+     * since the caller is the thread responsible for draining that queue.
+     */
+    void waitForIdleFromSubmissionThread();
     
   private:
     

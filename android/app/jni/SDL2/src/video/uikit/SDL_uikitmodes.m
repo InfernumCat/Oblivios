@@ -29,6 +29,35 @@
 
 #import <sys/utsname.h>
 
+#if !TARGET_OS_TV
+static UIInterfaceOrientation SDL_GetCurrentInterfaceOrientation(void)
+{
+    if (@available(iOS 26.0, *)) {
+        UIWindowScene *inactiveScene = nil;
+        for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+            if (![scene isKindOfClass:UIWindowScene.class])
+                continue;
+            UIWindowScene *windowScene = (UIWindowScene *)scene;
+            if (windowScene.activationState == UISceneActivationStateForegroundActive) {
+                UIInterfaceOrientation orientation = windowScene.effectiveGeometry.interfaceOrientation;
+                if (orientation != UIInterfaceOrientationUnknown)
+                    return orientation;
+            }
+            if (windowScene.activationState == UISceneActivationStateForegroundInactive)
+                inactiveScene = windowScene;
+        }
+        if (inactiveScene) {
+            UIInterfaceOrientation orientation = inactiveScene.effectiveGeometry.interfaceOrientation;
+            if (orientation != UIInterfaceOrientationUnknown)
+                return orientation;
+        }
+    }
+    /* The Oblivios app declares landscape-only orientations in Info.plist. */
+    return UIInterfaceOrientationLandscapeRight;
+}
+
+#endif
+
 @implementation SDL_DisplayData
 
 - (instancetype)initWithScreen:(UIScreen*)screen
@@ -350,7 +379,7 @@ SDL_bool UIKit_IsDisplayLandscape(UIScreen *uiscreen)
 {
 #if !TARGET_OS_TV
     if (uiscreen == [UIScreen mainScreen]) {
-        return UIInterfaceOrientationIsLandscape([UIApplication sharedApplication].statusBarOrientation);
+        return UIInterfaceOrientationIsLandscape(SDL_GetCurrentInterfaceOrientation());
     } else
 #endif /* !TARGET_OS_TV */
     {
@@ -519,7 +548,7 @@ void UIKit_QuitModes(_THIS)
 #if !TARGET_OS_TV
 void SDL_OnApplicationDidChangeStatusBarOrientation(void)
 {
-    BOOL isLandscape = UIInterfaceOrientationIsLandscape([UIApplication sharedApplication].statusBarOrientation);
+    BOOL isLandscape = UIInterfaceOrientationIsLandscape(SDL_GetCurrentInterfaceOrientation());
     SDL_VideoDisplay *display = SDL_GetDisplay(0);
 
     if (display) {
@@ -544,7 +573,7 @@ void SDL_OnApplicationDidChangeStatusBarOrientation(void)
             currentmode->h = height;
         }
 
-        switch ([UIApplication sharedApplication].statusBarOrientation) {
+        switch (SDL_GetCurrentInterfaceOrientation()) {
         case UIInterfaceOrientationPortrait:
             orientation = SDL_ORIENTATION_PORTRAIT;
             break;

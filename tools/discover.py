@@ -19,6 +19,7 @@ import pefile
 from capstone import x86
 
 import peimg
+from discovery_policy import data_pointer_roots, is_terminal_call, NORETURN_CALL_SITES
 
 EXE = sys.argv[1]
 OUT = sys.argv[2]
@@ -118,6 +119,10 @@ def noreturn_call(op):
 jt_ranges = []  # (lo, hi) of jump tables read, to tell them from code pointers
 indirect_jumps = []
 bad_starts = set()
+# Direct CALL destinations are stronger evidence than weak data/code-pointer
+# roots. Keep their provenance so a target rejected earlier as a false root
+# can be retried after discovery has collected all call edges.
+direct_call_roots = set()
 
 
 def find_table_bound(prev_insns, reg):
@@ -175,8 +180,10 @@ def explore_function(start):
                 op = i.operands[0]
                 if op.type == x86.X86_OP_IMM:
                     calls.add(op.imm)
-                if noreturn_call(op):
-                    break  # code after it belongs to the next function
+                    if in_text(op.imm):
+                        direct_call_roots.add(op.imm)
+                if is_terminal_call(i.address, noreturn_call(op)):
+                    break  # imported noreturn call or verified site-specific terminal call
                 a = nxt
                 continue
             if x86.X86_GRP_RET in g or i.id in (x86.X86_INS_INT3, x86.X86_INS_HLT):
@@ -193,6 +200,8 @@ def explore_function(start):
                             leaders.add(t)
                             work.append(t)
                         break
+                    if t == nxt and decode(t) and decode(t).mnemonic in JUNK:
+                        break  # redundant conditional branch into trailing non-code bytes
                     for t2 in (t, nxt):
                         if t2 not in leaders:
                             leaders.add(t2)
@@ -270,16 +279,11 @@ def main():
         print("tail-call starts %d" % len(TAIL_STARTS), flush=True)
     entry = BASE + pe.OPTIONAL_HEADER.AddressOfEntryPoint
     roots = {entry} | {a for a in EXPORTS.values() if in_text(a)}
-    # Code pointers in data sections.
-    for s in pe.sections:
-        if s.Name.startswith(b".text") or s.Name.startswith(b".rsrc"):
-            continue
-        lo = BASE + s.VirtualAddress
-        hi = lo + min(s.Misc_VirtualSize, s.SizeOfRawData)
-        for a in range(lo, hi - 3, 4):
-            v = u32(a)
-            if in_text(v):
-                roots.add(v)
+    if BASE == 0x400000:
+        roots.add(0x7A4950)  # indirect call target recovered from Oblivion HUD teardown
+    # Code pointers in data sections; PE import lookup/address tables are
+    # excluded because their DWORDs are import-name RVAs, not code VAs.
+    roots.update(data_pointer_roots(pe, BASE, img, CODE))
     text_relocs = []
     # Relocated absolute addresses that point at code: in DLLs this covers
     # vtables and function-pointer tables merged into .text.
@@ -490,6 +494,32 @@ def main():
         print("call closure round", rnd, "added", added)
         if not added:
             break
+
+    # Strong-evidence retry: a direct CALL target may have been encountered
+    # earlier through a weak pointer root and rejected (bad_starts). Retry it
+    # after the call graph is known; successful direct-call targets must not be
+    # silently suppressed by that earlier weak-root classification.
+    retry = deque(sorted(direct_call_roots - set(funcs)))
+    retried = set()
+    direct_added = 0
+    while retry:
+        f = retry.popleft()
+        if f in funcs or f in retried or not in_text(f):
+            continue
+        retried.add(f)
+        bad_starts.discard(f)
+        blocks, calls = explore_function(f)
+        if blocks is None:
+            bad_starts.add(f)
+            continue
+        funcs[f] = blocks
+        direct_added += 1
+        for c in calls:
+            if in_text(c) and c not in funcs and c not in retried:
+                retry.append(c)
+    print("direct-call retry roots", len(direct_call_roots),
+          "added", direct_added, "still rejected",
+          sum(1 for f in direct_call_roots if f in bad_starts), flush=True)
 
     # Coverage of .text.
     covered = set()

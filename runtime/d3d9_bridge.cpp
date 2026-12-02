@@ -1,14 +1,21 @@
-// Guest<->host Direct3D 9 bridge: COM object registry and the methods
+﻿// Guest<->host Direct3D 9 bridge: COM object registry and the methods
 // that need hand-written marshalling (structures with pointers, locks,
 // presentation). Everything else is generated into d3d9_bridge_gen.cpp.
 #include <SDL2/SDL.h>
+#if !defined(LB_D3D9_BACKEND_DXMT)
+#include <SDL2/SDL_vulkan.h>
+#endif
 #include <ctype.h>
 #include <functional>
+#include <stdio.h>
 #include <vector>
 void shadow_flush(void *obj);
 void shadow_forget(void *obj);
 #include "d3d9_bridge.h"
 #include "meshopt_hook.h"
+#if defined(LB_D3D9_BACKEND_METAL)
+extern "C" int lb_metal_d3d9_is_device(IDirect3DDevice9 *device);
+#endif
 void mo_forget(void *obj);
 void bc_forget(void *obj);
 bool bc_lock(void *tex, uint32_t sub, uint32_t w, uint32_t h, const RECT *r, DWORD flags, uint32_t out,
@@ -210,7 +217,7 @@ void B_IDirect3D9_GetAdapterIdentifier(CPU *c) {
     if (g_d3d_trace) d3d_trace(c, "IDirect3D9::GetAdapterIdentifier", 3);
     auto *id = (D3DADAPTER_IDENTIFIER9 *)GPTR(ARG(3));
     HRESULT hr = d3d->GetAdapterIdentifier(ARG(1), ARG(2), id);
-#if defined(__IPHONEOS__)
+#if defined(LB_IOS)
     LOG("IOS_D3D GetAdapterIdentifier adapter=%u flags=%08x -> %08x vendor=%04x device=%04x", ARG(1), ARG(2), (uint32_t)hr, SUCCEEDED(hr) && id ? (unsigned)id->VendorId : 0u, SUCCEEDED(hr) && id ? (unsigned)id->DeviceId : 0u);
 #endif
     const char *v = gpu_vendor_choice();
@@ -226,17 +233,52 @@ void B_IDirect3D9_GetAdapterIdentifier(CPU *c) {
     RET((uint32_t)hr, 4);
 }
 
-// Display modes: a fixed list of heights at the aspect ratio chosen in the
-// launcher (<save>/display.cfg, "an ad"; "0 0" = the screen's own). The
-// launcher offers the same list as "Resolution" and writes the chosen one to
-// SkyrimPrefs.ini (the game only accepts a size that is in this list). The
-// chosen mode becomes the back buffer, which dxvk scales up to the window,
-// letterboxed when its aspect differs from the screen's (see view_rect).
+// Display modes: a fixed list of heights at the physical drawable's aspect
+// ratio. The largest mode is the full Retina drawable; smaller heights provide
+// quality/performance presets. The chosen mode becomes the D3D9 backbuffer,
+// which DXVK scales to the full Vulkan drawable (see view_rect).
 static const uint32_t k_mode_heights[] = {1080, 900, 720, 648, 576, 540, 480, 432, 360, 288, 270, 216, 180, 144, 108};
 static int g_aspect_n = -1, g_aspect_d;
+
+/* D3D9 backbuffers and the Vulkan swapchain use physical drawable pixels,
+ * not UIKit's logical point dimensions. On iPhone 16 landscape these are
+ * typically 2556x1179 pixels versus an 852x393 SDL window. */
+#if defined(LB_D3D9_BACKEND_DXMT)
+extern "C" void lb_dxmt_update_window_size(void *window, uint32_t width, uint32_t height);
+#endif
+
+static void drawable_size(int *ww, int *wh) {
+    *ww = 1280; *wh = 720;
+    SDL_Window *window = (SDL_Window *)platform_window();
+    if (!window) return;
+    int w = 0, h = 0;
+#if defined(LB_IOS)
+    /* Do not use SDL_Vulkan_GetDrawableSize here: before SDL creates the
+     * Vulkan surface, UIKit has no CAMetalLayer view and SDL falls back to
+     * logical points. The D3D9 mode list is queried before that surface exists.
+     * UIKit_GetWindowSizeInPixels uses view bounds * UIScreen.nativeScale. */
+    SDL_GetWindowSizeInPixels(window, &w, &h);
+#else
+    SDL_Vulkan_GetDrawableSize(window, &w, &h);
+#endif
+    if (w <= 0 || h <= 0) SDL_GetWindowSize(window, &w, &h);
+    if (w > 0 && h > 0) {
+        *ww = w; *wh = h;
+#if defined(LB_D3D9_BACKEND_DXMT)
+        lb_dxmt_update_window_size(window, (uint32_t)w, (uint32_t)h);
+#endif
+    }
+}
+
 static void mode_aspect(int ww, int wh, int64_t *an, int64_t *ad) {
     if (g_aspect_n < 0) {
         g_aspect_n = g_aspect_d = 0;
+#if defined(LB_IOS)
+        /* Oblivios has no iOS aspect-ratio override UI. Never import an old
+         * Android/desktop display.cfg here: a stale 14:10 value letterboxes
+         * the iPhone's full-resolution drawable into a smaller backbuffer. */
+        LOG("display aspect: iOS physical drawable %dx%d pixels (legacy display.cfg ignored)", ww, wh);
+#else
         char path[1024];
         snprintf(path, sizeof path, "%s/display.cfg", g_save_dir);
         if (FILE *f = fopen(path, "r")) {
@@ -245,13 +287,13 @@ static void mode_aspect(int ww, int wh, int64_t *an, int64_t *ad) {
             fclose(f);
         }
         LOG("display aspect %d:%d", g_aspect_n, g_aspect_d);
+#endif
     }
     *an = g_aspect_n ? g_aspect_n : ww;
     *ad = g_aspect_n ? g_aspect_d : wh;
 }
 static uint32_t mode_count(int *ww, int *wh, int64_t *an, int64_t *ad, uint32_t *top) {
-    *ww = 1280; *wh = 720;
-    SDL_GetWindowSize((SDL_Window *)platform_window(), ww, wh);
+    drawable_size(ww, wh);
     mode_aspect(*ww, *wh, an, ad);
     int64_t t = (int64_t)*ww * *ad / *an;
     *top = (uint32_t)(t < *wh ? t : *wh);
@@ -260,6 +302,7 @@ static uint32_t mode_count(int *ww, int *wh, int64_t *an, int64_t *ad, uint32_t 
     return n;
 }
 static uint32_t mode_count() { int ww, wh; int64_t an, ad; uint32_t top; return mode_count(&ww, &wh, &an, &ad, &top); }
+extern "C" uint32_t bridge_mode_count(void) { return mode_count(); }
 extern "C" void bridge_scaled_mode(uint32_t i, uint32_t *w, uint32_t *h) {
     int ww, wh;
     int64_t an, ad;
@@ -279,7 +322,7 @@ extern "C" void bridge_scaled_mode(uint32_t i, uint32_t *w, uint32_t *h) {
 static uint32_t g_bb_w, g_bb_h;
 static RECT view_rect() {
     int ww = 1280, wh = 720;
-    SDL_GetWindowSize((SDL_Window *)platform_window(), &ww, &wh);
+    drawable_size(&ww, &wh);
     RECT r = {0, 0, ww, wh};
     if (!g_bb_w || !g_bb_h) return r;
     int64_t w = (int64_t)wh * g_bb_w / g_bb_h, h = wh;
@@ -295,7 +338,7 @@ static RECT view_rect() {
 // The same rectangle in 0..1 window coordinates, for the touch overlay.
 extern "C" void bridge_view_rect(float *x0, float *y0, float *x1, float *y1) {
     int ww = 1280, wh = 720;
-    SDL_GetWindowSize((SDL_Window *)platform_window(), &ww, &wh);
+    drawable_size(&ww, &wh);
     RECT r = view_rect();
     *x0 = (float)r.left / ww; *x1 = (float)r.right / ww;
     *y0 = (float)r.top / wh; *y1 = (float)r.bottom / wh;
@@ -303,7 +346,7 @@ extern "C" void bridge_view_rect(float *x0, float *y0, float *x1, float *y1) {
 
 void B_IDirect3D9_GetAdapterModeCount(CPU *c) {
     uint32_t n = mode_count();
-#if defined(__IPHONEOS__)
+#if defined(LB_IOS)
     LOG("IOS_D3D GetAdapterModeCount adapter=%u format=%08x -> %u", ARG(1), ARG(2), n);
 #endif
     RET(n, 3);
@@ -313,7 +356,7 @@ void B_IDirect3D9_EnumAdapterModes(CPU *c) {
     uint32_t i = ARG(3), p = ARG(4);
     uint32_t n = mode_count();
     if (i >= n) {
-#if defined(__IPHONEOS__)
+#if defined(LB_IOS)
         LOG("IOS_D3D EnumAdapterModes adapter=%u format=%08x index=%u count=%u -> INVALIDCALL", ARG(1), ARG(2), i, n);
 #endif
         RET(D3DERR_INVALIDCALL, 5);
@@ -324,7 +367,7 @@ void B_IDirect3D9_EnumAdapterModes(CPU *c) {
     M32(p + 4) = h;
     M32(p + 8) = 60;
     M32(p + 12) = ARG(2) ? ARG(2) : D3DFMT_X8R8G8B8;
-#if defined(__IPHONEOS__)
+#if defined(LB_IOS)
     LOG("IOS_D3D EnumAdapterModes adapter=%u format=%08x index=%u -> %ux%u@60 fmt=%08x", ARG(1), ARG(2), i, w, h, M32(p + 12));
 #endif
     RET(0, 5);
@@ -335,25 +378,25 @@ void B_IDirect3D9_EnumAdapterModes(CPU *c) {
 void B_IDirect3D9_GetAdapterDisplayMode(CPU *c) {
     auto *d3d = (IDirect3D9 *)com_host(ARG(0));
     D3DDISPLAYMODE m = {};
-#if defined(__IPHONEOS__)
+#if defined(LB_IOS)
     /* DXVK's host adapter reports the panel's native mode (portrait on
      * iPhones), while the SDL window is already oriented for the app. The
      * game compares this value with EnumAdapterModes; returning the panel
      * mode makes that check reject every landscape mode and aborts D3D init.
-     * Use the same SDL window dimensions as mode_count()/EnumAdapterModes. */
+     * Use the same physical drawable dimensions as mode_count()/EnumAdapterModes. */
     int w = 1280, h = 720;
-    SDL_GetWindowSize((SDL_Window *)platform_window(), &w, &h);
+    drawable_size(&w, &h);
     if (w <= 0 || h <= 0) { w = 1280; h = 720; }
     m.Width = (UINT)w;
     m.Height = (UINT)h;
     m.RefreshRate = 60;
     m.Format = D3DFMT_X8R8G8B8;
-    LOG("GetAdapterDisplayMode iOS window mode %ux%u (host mode ignored)", m.Width, m.Height);
+    LOG("GetAdapterDisplayMode iOS drawable mode %ux%u pixels (host mode ignored)", m.Width, m.Height);
 #else
     HRESULT hr = d3d->GetAdapterDisplayMode(ARG(1), &m);
     if (FAILED(hr) || !m.Width || !m.Height) {
         int w = 1280, h = 720;
-        SDL_GetWindowSize((SDL_Window *)platform_window(), &w, &h);
+        drawable_size(&w, &h);
         m.Width = (UINT)w;
         m.Height = (UINT)h;
         m.RefreshRate = 60;
@@ -384,7 +427,11 @@ void B_IDirect3D9_CreateDevice(CPU *c) {
     rt_host_affinity_end();
     pp_to_guest(&pp, ARG(5));
     if (SUCCEEDED(hr)) { g_bb_w = pp.BackBufferWidth; g_bb_h = pp.BackBufferHeight; }
+    #if defined(LB_D3D9_BACKEND_METAL)
+    if (SUCCEEDED(hr) && !lb_metal_d3d9_is_device(dev)) { extern void hud_screen_device(IDirect3DDevice9 *); hud_screen_device(dev); }
+#else
     if (SUCCEEDED(hr)) { extern void hud_screen_device(IDirect3DDevice9 *); hud_screen_device(dev); }
+#endif
     if (ARG(6)) M32(ARG(6)) = SUCCEEDED(hr) ? d3d9_wrap(dev, IFACE_IDirect3DDevice9) : 0;
     LOG("CreateDevice -> %08x", (uint32_t)hr);
     RET(hr, 7);
@@ -432,21 +479,38 @@ void B_IDirect3DDevice9_Reset(CPU *c) {
 // frames (counted by Present) to stderr.
 int g_d3d_trace;
 static int g_frame, g_trace_from = -1, g_trace_to = -1;
-#if defined(__IPHONEOS__)
+
+static FILE *d3d_trace_stream(void) {
+    static FILE *stream = []() -> FILE * {
+        const char *path = getenv("LB_D3DTRACE_FILE");
+        if (path && *path) {
+            FILE *file = fopen(path, "w");
+            if (file) {
+                setvbuf(file, NULL, _IONBF, 0);
+                return file;
+            }
+            fprintf(stderr, "D3D TRACE OPEN FAILED path=%s\n", path);
+        }
+        return stderr;
+    }();
+    return stream;
+}
+#if defined(LB_IOS)
 static uint64_t g_ios_dip_calls, g_ios_dip_failed, g_ios_dip_prims;
 static unsigned g_ios_dip_logged;
 #endif
 
 void d3d_trace(CPU *c, const char *name, int nargs) {
-    fprintf(stderr, "D3D %d %s", g_frame, name);
-    for (int i = 1; i <= nargs; i++) fprintf(stderr, " %x", ARG(i));
+    FILE *trace = d3d_trace_stream();
+    fprintf(trace, "D3D %d %s", g_frame, name);
+    for (int i = 1; i <= nargs; i++) fprintf(trace, " %x", ARG(i));
     if (strstr(name, "ConstantF") && ARG(2))
         for (uint32_t i = 0; i < ARG(3) * 4 && i < 64; i++)
-            fprintf(stderr, "%s%g", i % 4 ? " " : " | ", *(float *)GPTR(ARG(2) + 4 * i));
+            fprintf(trace, "%s%g", i % 4 ? " " : " | ", *(float *)GPTR(ARG(2) + 4 * i));
     if (strstr(name, "SetTransform") && ARG(2))
         for (uint32_t i = 0; i < 16; i++)
-            fprintf(stderr, "%s%g", i % 4 ? " " : " | ", *(float *)GPTR(ARG(2) + 4 * i));
-    fprintf(stderr, "\n");
+            fprintf(trace, "%s%g", i % 4 ? " " : " | ", *(float *)GPTR(ARG(2) + 4 * i));
+    fprintf(trace, "\n");
 }
 
 // LB_BISECT=F: on frame F+2k, skip the k-th draw call of the frame and save
@@ -485,7 +549,7 @@ void B_IDirect3DDevice9_Present(CPU *c) {
         if (e) sscanf(e, "%d:%d", &g_trace_from, &g_trace_to);
     }
     g_frame++;
-#if defined(__IPHONEOS__)
+#if defined(LB_IOS)
     if ((g_frame % 120) == 0) {
         LOG("IOS_3D_DRAW frames=%d indexed=%llu failed=%llu triangles=%llu", g_frame,
             (unsigned long long)g_ios_dip_calls, (unsigned long long)g_ios_dip_failed,
@@ -494,12 +558,37 @@ void B_IDirect3DDevice9_Present(CPU *c) {
     }
 #endif
     g_d3d_trace = g_frame >= g_trace_from && g_frame <= g_trace_to;
-    if (g_d3d_trace) fprintf(stderr, "D3D %d Present\n", g_frame);
+    if (g_d3d_trace) fprintf(d3d_trace_stream(), "D3D %d Present\n", g_frame);
     extern void touch_draw(IDirect3DDevice9 *d);
+#if defined(LB_D3D9_BACKEND_METAL)
+    if (!lb_metal_d3d9_is_device(d)) {
+        touch_draw(d);
+        { extern void hud_screen_present(IDirect3DDevice9 *); hud_screen_present(d); }
+    }
+#else
     touch_draw(d);
     { extern void hud_screen_present(IDirect3DDevice9 *); hud_screen_present(d); }
+#endif
     RECT vr = view_rect();
+#if defined(LB_IOS)
+    /* On iOS the guest destination rectangle is in desktop/window coordinates.
+     * It can be much smaller than the Retina drawable. Use the same physical
+     * destination rectangle as touch hit-testing; preserve the guest source
+     * rectangle so any intentional source crop remains intact.
+     */
+    const RECT *dst = &vr;
+    static unsigned ios_present_rect_logs;
+    if (ios_present_rect_logs++ < 4) {
+        const RECT *guest_dst = ARG(2) ? (const RECT *)GPTR(ARG(2)) : nullptr;
+        LOG("IOS_PRESENT map bb=%ux%u final_dst=%ld,%ld-%ld,%ld guest_dst=%s%ld,%ld-%ld,%ld",
+            g_bb_w, g_bb_h, (long)vr.left, (long)vr.top, (long)vr.right, (long)vr.bottom,
+            guest_dst ? "" : "none/", guest_dst ? (long)guest_dst->left : 0L,
+            guest_dst ? (long)guest_dst->top : 0L, guest_dst ? (long)guest_dst->right : 0L,
+            guest_dst ? (long)guest_dst->bottom : 0L);
+    }
+#else
     const RECT *dst = ARG(2) ? (const RECT *)GPTR(ARG(2)) : (vr.left || vr.top) ? &vr : nullptr;
+#endif
     HRESULT hr = d->Present((const RECT *)GPTR(ARG(1)), dst, nullptr, (const RGNDATA *)GPTR(ARG(4)));
     platform_present_hook();
     bisect_present();
@@ -515,7 +604,11 @@ void B_IDirect3DDevice9_GetNPatchMode(CPU *c) {
 void B_IDirect3DSwapChain9_Present(CPU *c) {
     auto *s = (IDirect3DSwapChain9 *)com_host(ARG(0));
     RECT vr = view_rect();
+#if defined(LB_IOS)
+    const RECT *dst = &vr;
+#else
     const RECT *dst = ARG(2) ? (const RECT *)GPTR(ARG(2)) : (vr.left || vr.top) ? &vr : nullptr;
+#endif
     HRESULT hr = s->Present((const RECT *)GPTR(ARG(1)), dst, nullptr, (const RGNDATA *)GPTR(ARG(4)), ARG(5));
     platform_present_hook();
     RET(hr, 6);
@@ -738,7 +831,7 @@ void B_IDirect3DSurface9_LockRect(CPU *c) {
         RET(hr, 4);
     D3DLOCKED_RECT lr;
     hr = s->LockRect(&lr, r, ARG(3));
-    size_t bytes = rect_bytes(desc, nullptr, lr.Pitch);
+    size_t bytes = SUCCEEDED(hr) ? rect_bytes(desc, nullptr, lr.Pitch) : 0;
     lock_rect_common(c, s, 0, desc, hr, lr, r, ARG(3), ARG(1), [s, bytes](const uint8_t *src) {
         D3DLOCKED_RECT l2;
         if (SUCCEEDED(s->LockRect(&l2, nullptr, 0))) {
@@ -769,7 +862,7 @@ void B_IDirect3DTexture9_LockRect(CPU *c) {
         RET(hr, 5);
     D3DLOCKED_RECT lr;
     hr = t->LockRect(level, &lr, r, ARG(4));
-    size_t bytes = rect_bytes(desc, nullptr, lr.Pitch);
+    size_t bytes = SUCCEEDED(hr) ? rect_bytes(desc, nullptr, lr.Pitch) : 0;
     lock_rect_common(c, t, level, desc, hr, lr, r, ARG(4), ARG(2), [t, level, bytes](const uint8_t *src) {
         D3DLOCKED_RECT l2;
         if (SUCCEEDED(t->LockRect(level, &l2, nullptr, 0))) {
@@ -810,11 +903,38 @@ void B_IDirect3DCubeTexture9_UnlockRect(CPU *c) {
     RET(t->UnlockRect((D3DCUBEMAP_FACES)ARG(1), ARG(2)), 3);
 }
 
+static size_t volume_lock_bytes(const D3DVOLUME_DESC &desc, const D3DLOCKED_BOX &lb, const D3DBOX *b) {
+    const uint32_t width = b ? b->Right - b->Left : desc.Width;
+    const uint32_t height = b ? b->Bottom - b->Top : desc.Height;
+    const uint32_t depth = b ? b->Back - b->Front : desc.Depth;
+    if (!width || !height || !depth || lb.RowPitch <= 0 || lb.SlicePitch <= 0) return 0;
+
+    uint32_t rows = height;
+    size_t row_bytes;
+    if (is_block_format(desc.Format)) {
+        rows = (height + 3) / 4;
+        const bool block8 = desc.Format == D3DFMT_DXT1 ||
+            desc.Format == (D3DFORMAT)MAKEFOURCC('A', 'T', 'I', '1');
+        row_bytes = (size_t)((width + 3) / 4) * (block8 ? 8u : 16u);
+    } else {
+        row_bytes = ((size_t)width * format_bits(desc.Format) + 7) / 8;
+    }
+
+    const size_t row_pitch = (size_t)lb.RowPitch;
+    const size_t slice_pitch = (size_t)lb.SlicePitch;
+    if (row_bytes > row_pitch) row_bytes = row_pitch;
+    const size_t last_row_end = row_pitch * (rows - 1) + row_bytes;
+    const size_t last_slice_span = last_row_end > slice_pitch ? slice_pitch : last_row_end;
+    const uint64_t total = (uint64_t)slice_pitch * (depth - 1) + last_slice_span;
+    if (total > UINT32_MAX - 16u) rt_fatal("volume lock shadow too large: %llu bytes", (unsigned long long)total);
+    return (size_t)total;
+}
+
 static void lock_box_common(void *obj, uint32_t sub, const D3DVOLUME_DESC &desc, HRESULT hr,
                             const D3DLOCKED_BOX &lb, const D3DBOX *b, DWORD flags, uint32_t out) {
     if (FAILED(hr)) { M32(out) = M32(out + 4) = M32(out + 8) = 0; return; }
-    uint32_t depth = b ? b->Back - b->Front : desc.Depth;
-    size_t size = (size_t)lb.SlicePitch * depth;
+    size_t size = volume_lock_bytes(desc, lb, b);
+    if (!size) { M32(out) = M32(out + 4) = M32(out + 8) = 0; rt_fatal("invalid D3D9 volume lock pitches"); }
     uint32_t g = shadow_begin(obj, sub, lb.pBits, size, flags);
     M32(out) = (uint32_t)lb.RowPitch;
     M32(out + 4) = (uint32_t)lb.SlicePitch;
@@ -913,7 +1033,7 @@ void mo_ib_touched(void *ib) {
 
 bool mo_enabled() {
     if (g_mo_on < 0) {
-#if defined(__IPHONEOS__)
+#if defined(LB_IOS)
         // Temporarily disable index-buffer rewriting on iOS while diagnosing
         // missing world geometry. This is reversible and does not affect draw calls.
         g_mo_on = 0;
@@ -1000,7 +1120,7 @@ void B_IDirect3DDevice9_DrawIndexedPrimitive(CPU *c) {
     if (g_bisect && d3d_skip_draw()) { RET(0, 7); return; }
     mo_before_draw(dev, ARG(1), ARG(5), ARG(6));
     auto r = dev->DrawIndexedPrimitive((D3DPRIMITIVETYPE)ARG(1), (INT)ARG(2), ARG(3), ARG(4), ARG(5), ARG(6));
-#if defined(__IPHONEOS__)
+#if defined(LB_IOS)
     g_ios_dip_calls++;
     g_ios_dip_prims += ARG(6);
     if (FAILED(r)) g_ios_dip_failed++;
@@ -1040,6 +1160,17 @@ void B_IDirect3DVolume9_GetContainer(CPU *c) {
 void B_IDirect3DSurface9_GetDC(CPU *c) { RET(D3DERR_INVALIDCALL, 2); }
 void B_IDirect3DSurface9_ReleaseDC(CPU *c) { RET(D3DERR_INVALIDCALL, 2); }
 
+#if defined(LB_D3D9_BACKEND_METAL)
+extern "C" IDirect3D9 *lb_metal_d3d9_create9(UINT sdkVersion);
+#endif
+static IDirect3D9 *d3d9_create_host_backend(void) {
+#if defined(LB_D3D9_BACKEND_METAL)
+    IDirect3D9 *metal = lb_metal_d3d9_create9(D3D_SDK_VERSION);
+    if (metal) return metal;
+    LOG("Native Metal D3D9 factory unavailable; falling back to DXVK");
+#endif
+    return Direct3DCreate9(D3D_SDK_VERSION);
+}
 // ---------------------------------------------------------------- entry point
 void d3d9_register_vtables(void);
 
@@ -1051,7 +1182,7 @@ static void d3d9_ensure_vtables(void) {
 extern "C" uint32_t d3d9_create_guest_fallback(void) {
     d3d9_ensure_vtables();
     rt_host_affinity_begin();
-    IDirect3D9 *d3d = Direct3DCreate9(D3D_SDK_VERSION);
+    IDirect3D9 *d3d = d3d9_create_host_backend();
     rt_host_affinity_end();
     uint32_t guest = d3d9_wrap(d3d, IFACE_IDirect3D9);
     LOG("iOS fallback Direct3DCreate9 host=%p guest=%08x", (void *)d3d, guest);
@@ -1062,7 +1193,7 @@ static void shim_Direct3DCreate9(CPU *c) {
     d3d9_ensure_vtables();
     LOG("Direct3DCreate9(%u)", ARG(0));
     rt_host_affinity_begin();
-    IDirect3D9 *d3d = Direct3DCreate9(D3D_SDK_VERSION);
+    IDirect3D9 *d3d = d3d9_create_host_backend();
     rt_host_affinity_end();
     uint32_t guest = d3d9_wrap(d3d, IFACE_IDirect3D9);
     LOG("Direct3DCreate9 result host=%p guest=%08x", (void *)d3d, guest);

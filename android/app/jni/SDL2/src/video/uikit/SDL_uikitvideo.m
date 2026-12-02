@@ -41,6 +41,35 @@
 #include "SDL_uikitmetalview.h"
 #include "SDL_uikitmessagebox.h"
 
+#if !TARGET_OS_TV
+static UIInterfaceOrientation SDL_GetCurrentInterfaceOrientation(void)
+{
+    if (@available(iOS 26.0, *)) {
+        UIWindowScene *inactiveScene = nil;
+        for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+            if (![scene isKindOfClass:UIWindowScene.class])
+                continue;
+            UIWindowScene *windowScene = (UIWindowScene *)scene;
+            if (windowScene.activationState == UISceneActivationStateForegroundActive) {
+                UIInterfaceOrientation orientation = windowScene.effectiveGeometry.interfaceOrientation;
+                if (orientation != UIInterfaceOrientationUnknown)
+                    return orientation;
+            }
+            if (windowScene.activationState == UISceneActivationStateForegroundInactive)
+                inactiveScene = windowScene;
+        }
+        if (inactiveScene) {
+            UIInterfaceOrientation orientation = inactiveScene.effectiveGeometry.interfaceOrientation;
+            if (orientation != UIInterfaceOrientationUnknown)
+                return orientation;
+        }
+    }
+    /* The Oblivios app declares landscape-only orientations in Info.plist. */
+    return UIInterfaceOrientationLandscapeRight;
+}
+
+#endif
+
 #define UIKITVID_DRIVER_NAME "uikit"
 
 @implementation SDL_VideoData
@@ -215,7 +244,7 @@ CGRect UIKit_ComputeViewFrame(SDL_Window *window, UIScreen *screen)
      * https://bugzilla.libsdl.org/show_bug.cgi?id=3505
      * https://bugzilla.libsdl.org/show_bug.cgi?id=3465
      * https://forums.developer.apple.com/thread/65337 */
-    UIInterfaceOrientation orient = [UIApplication sharedApplication].statusBarOrientation;
+    UIInterfaceOrientation orient = SDL_GetCurrentInterfaceOrientation();
     BOOL landscape = UIInterfaceOrientationIsLandscape(orient) ||
                     !(UIKit_GetSupportedOrientations(window) & (UIInterfaceOrientationMaskPortrait | UIInterfaceOrientationMaskPortraitUpsideDown));
     BOOL fullscreen = CGRectEqualToRect(screen.bounds, frame);
