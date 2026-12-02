@@ -91,10 +91,10 @@ Controls and layout are still being tuned on-device.
 - Known issues and prioritized future work are tracked in [docs/KNOWN_ISSUES_AND_ROADMAP.md](docs/KNOWN_ISSUES_AND_ROADMAP.md).
 - This is experimental software; crashes, missing sounds, and rendering issues are expected.
 
-## Upstream and legal
+## Licensing, upstream and trademarks
 
-**Original Android port / upstream source:** [ttom795/Oblivion_Android](https://github.com/ttom795/Oblivion_Android), a static recompilation of the original 2006 PC game for Android. Oblivios is an independent iOS adaptation based on that project; the upstream repository is the source reference, not an iOS release. This repository is unofficial and is not affiliated with or endorsed by Bethesda or ZeniMax.
+**Upstream:** [ttom795/Oblivion_Android](https://github.com/ttom795/Oblivion_Android), the original Android static-recompilation project. Oblivios is an unofficial iOS adaptation and is not affiliated with or endorsed by Bethesda, ZeniMax, or their affiliates.
 
-The Elder Scrolls, Oblivion, Bethesda and related marks and game assets belong to their respective owners. Third-party components retain their own licenses; see the license files in their source directories.
+**License status:** the repository does not have a project-wide open-source license. Some code is upstream and/or game-derived, and the necessary reuse permissions have not been established. We therefore do not apply MIT/GPL/Apache to the whole repository. `LICENSE.md` is a rights notice, not an open-source license. Do not redistribute source or game-derived binaries as an open public release until the required permissions are obtained.
 
-**No project-wide open-source license has been assigned yet.** Public visibility does not grant permission to reuse or redistribute this project's code. Do not assume a license until one is added.
+The app icon has been replaced with original Oblivios artwork; the icon and its generator are dedicated under CC0-1.0 only. No official Oblivion/Bethesda/ZeniMax logo or game-cover artwork is used as the app icon. See [Licensing and assets](docs/LICENSING_AND_ASSETS.md) and [Third-party notices](THIRD_PARTY_NOTICES.md) for scope, dependency notices, and the release gate.
