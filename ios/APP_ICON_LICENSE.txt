@@ -1,7 +1,0 @@
-Oblivios app icon artwork
-
-The original artwork in AppIcon*.png and the script tools/create_original_oblivios_icon.ps1 are dedicated to the public domain under CC0 1.0 Universal by the Oblivios project maintainer.
-
-CC0 1.0: https://creativecommons.org/publicdomain/zero/1.0/
-
-This dedication applies only to these original icon assets and the generator. It does not apply to the rest of the repository, game-derived code, third-party components, or any Bethesda/ZeniMax assets.

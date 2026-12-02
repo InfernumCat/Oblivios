@@ -12,7 +12,7 @@ Do not apply MIT, GPL, Apache-2.0, or another blanket license to the whole repos
 | Code originating in `ttom795/Oblivion_Android` | Upstream repository has no identified license granting reuse | Obtain explicit license/permission from the upstream author; attribution alone is not a license |
 | Oblivios iOS-specific glue and original modifications | Mixed into a repository containing upstream and game-derived material; not yet audited file-by-file | Separate and document files authored solely by the project, then license those files only after authorship/contributor rights are confirmed |
 | Third-party libraries | Each component has its own license | Preserve license texts and notices; follow each component's redistribution conditions |
-| Original Oblivios app icon | Newly created abstract portal artwork, not based on Oblivion artwork or logo | CC0-1.0, limited to icon PNGs and the generator script |
+| Original Oblivios app icon | Newly created abstract portal artwork, not based on Oblivion artwork or logo | Copyright reserved by project maintainer; no separate reuse license granted yet |
 | Game assets, cover art, official logos, UI artwork | Belong to their respective rights holders | Do not include in source, app icon, screenshots, IPA or release assets without permission |
 
 ## Upstream attribution
@@ -23,7 +23,7 @@ The project is an unofficial iOS adaptation of the Android static-recompilation 
 
 Oblivios is an independent, unofficial project. It is not affiliated with, endorsed by, sponsored by, or approved by Bethesda Softworks, ZeniMax Media, or their affiliates. *The Elder Scrolls IV: Oblivion* is mentioned only to identify the game the port targets. Bethesda, ZeniMax, The Elder Scrolls and Oblivion names and marks belong to their respective owners.
 
-Do not use Bethesda/ZeniMax logos, official Oblivion app icons, game cover art, or other brand artwork as the Oblivios app icon or project logo without express permission. ZeniMax's published brand guidelines state that its logos, icons and designs require express permission/license.
+Do not use Bethesda/ZeniMax logos, official Oblivion app icons, game cover art, or other brand artwork as the Oblivios app icon or project logo without express permission. ZeniMax's published brand guidelines state that its logos, icons and designs require express permission/license. The name **Oblivios** remains a separate trademark risk because it closely references the *Oblivion* mark; a disclaimer does not guarantee clearance. Before public distribution, obtain appropriate permission or choose a more distinct project/app name after a trademark review.
 
 ## Public release gate
 

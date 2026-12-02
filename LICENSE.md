@@ -8,6 +8,6 @@ No permission is granted by this notice to copy, modify, redistribute, or create
 
 Third-party components are governed only by their own licenses and notices, which must accompany any redistribution. See [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
 
-The original Oblivios app icon in `ios/AppIcon*.png` and its generator `tools/create_original_oblivios_icon.ps1` are original project artwork and are dedicated to the public domain under **CC0 1.0 Universal**. This dedication applies only to those icon assets and the generator, not to the rest of the repository.
+The original Oblivios app icon in `ios/AppIcon*.png` and its generator `tools/create_original_oblivios_icon.ps1` are original project artwork, not copied from Oblivion or Bethesda/ZeniMax brand assets. Copyright is reserved by the project maintainer; no separate reuse license is granted for those assets at this time.
 
 For details and the required permission steps, see [`docs/LICENSING_AND_ASSETS.md`](docs/LICENSING_AND_ASSETS.md).

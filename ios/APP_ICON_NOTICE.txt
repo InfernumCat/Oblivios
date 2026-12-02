@@ -1,0 +1,7 @@
+Oblivios app icon artwork
+
+The PNGs in this directory are an original abstract portal icon created for Oblivios. They do not use Oblivion, Bethesda, or ZeniMax artwork or logos.
+
+Copyright is reserved by the Oblivios project maintainer. No separate reuse license is granted for these icon assets or the generator at this time.
+
+This notice applies only to the original icon assets. It does not apply to the rest of the repository, game-derived code, third-party components, or any Bethesda/ZeniMax assets.
