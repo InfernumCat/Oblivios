@@ -3,7 +3,7 @@
 
 # Generated builds and packaged releases (publish IPA as a GitHub Release asset)
 /build/
-/dist/*.ipa
+/dist/
 /android/.gradle/
 /android/build/
 /android/app/build/
@@ -18,14 +18,24 @@
 /gen_candidate/
 /gen_experimental/
 
-# Game files, private saves and runtime diagnostics
+# Never publish original game data or local static-recompiler output.
+# gen/ and analysis/ are produced from the user's own game files and are not project source.
+/Game/
+/Data/
+**/Data/
 *.esm
 *.esp
 *.bsa
+*.nif
+*.dds
+*.ess
+*.sav
+*.bik
+
+# Game files, private saves and runtime diagnostics
 *.ini
 *.exe
 *.dll
-*.bik
 *.apk
 /save/
 /Saves/
@@ -58,7 +68,6 @@ tools/__pycache__/
 # Local logs, artwork source and experimental patch scripts
 /oblivion-runtime*.log*
 /oblivion-startup*.log*
-/_d3d9.log
 /icon.jpg
 /the-elder-scrolls-4-oblivion-cover.jpg
 /tools/patch_build36_audio_sanitize.py

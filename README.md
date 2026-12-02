@@ -6,7 +6,7 @@ Oblivios is a work-in-progress port of the original PC game to iPhone and iPad. 
 
 > This project does not include the game executable, game data, saves, or a complete game installation. You must provide files from your own legally obtained copy.
 
-## Current release
+## Current local build
 
 **0.6 - Build 36 - DXVK / MoltenVK**
 
@@ -15,7 +15,6 @@ Oblivios is a work-in-progress port of the original PC game to iPhone and iPad. 
 - Build 36 restores the known-good Build 32 graphics path and contains a targeted DirectSound spatial-audio safety patch.
 - Build 36 has not yet been verified on a physical iPhone after that audio patch. Audio is not claimed to be fixed.
 
-[Download Build 36 from GitHub Releases](https://github.com/InfernumCat/OBLIVION-IOS/releases/tag/ios-v0.6-build36)
 
 ## Platform and architecture
 
@@ -59,9 +58,13 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools/build-ios-windows.ps1 
 
 Unsigned IPAs are not directly installable. Sign the package with your own Apple signing identity and install it using a compatible sideloading workflow.
 
-## Game files
+## Game files and excluded materials
 
-Use your own legally obtained PC copy of the original 2006 release. Copy the required game files to the app's game-data location as described by the launcher. Do not commit or distribute `Data/` folders, BSA archives, game executables, DLLs, saves, or device Documents snapshots.
+This repository intentionally excludes the original game executable, DLLs, `Data/` directory, archives, textures, meshes, sounds, videos, saves, and other game assets. The user must provide a legally obtained PC copy locally.
+
+The static-recompiler output is also **not repository source**: `tools/regen_gen.py` creates local `gen/` C files and `analysis/` data from the user's own `Oblivion.exe` and required DLLs. These directories are ignored by Git and must never be committed, uploaded, or redistributed. A locally built IPA contains compiled game-derived code, so it is not a public release artifact and must not be uploaded to GitHub Releases without appropriate rights.
+
+Do not commit game files, generated recompilation output, local saves, device Documents snapshots, or an IPA containing game-derived code. The `.gitignore` has explicit protections for these paths and file types.
 
 ## Controls
 

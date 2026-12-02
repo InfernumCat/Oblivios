@@ -15,6 +15,14 @@ Do not apply MIT, GPL, Apache-2.0, or another blanket license to the whole repos
 | Original Oblivios app icon | Newly created abstract portal artwork, not based on Oblivion artwork or logo | Copyright reserved by project maintainer; no separate reuse license granted yet |
 | Game assets, cover art, official logos, UI artwork | Belong to their respective rights holders | Do not include in source, app icon, screenshots, IPA or release assets without permission |
 
+## Excluded original game materials
+
+The public repository must not contain original game files or assets: executable/DLL files, `Data/` content, ESM/ESP/BSA archives, textures, meshes, audio, video, saves, or screenshots containing game artwork unless separately authorized. These are supplied locally by the user from their own lawful copy.
+
+The output of the static recompilation pipeline (`gen/` and `analysis/`) is created locally from user-supplied game binaries. It is ignored by Git and is not included in the public source tree. Do not commit or distribute that generated output. Because the locally built IPA includes compiled game-derived code, do not publish the IPA as a release asset unless the relevant rights have been cleared.
+
+The repository is intended to provide the iOS adaptation, build integration, and dependency sources/notices, not a copy or redistribution of the game. This separation reduces included copyrighted material; it does not itself establish permission to publish every upstream or reverse-engineering component.
+
 ## Upstream attribution
 
 The project is an unofficial iOS adaptation of the Android static-recompilation project [`ttom795/Oblivion_Android`](https://github.com/ttom795/Oblivion_Android). The upstream README's Legal section says not to redistribute anything produced from the game or game files. This attribution identifies the upstream source; it does not assert that the upstream code is open source or that permission has been granted.
