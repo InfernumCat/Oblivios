@@ -86,13 +86,14 @@ Controls and layout are still being tuned on-device.
 
 - Build 32 is the last user-confirmed graphics baseline.
 - Build 36 has passed Windows build, IPA ZIP integrity, and ARM64 package checks.
-- Physical-device verification of Build 36 is pending.
+- Physical-device verification of Build 36 is pending; audio is not yet confirmed fixed.
 - The DirectSound/COM audio path remains under investigation.
+- Known issues and prioritized future work are tracked in [docs/KNOWN_ISSUES_AND_ROADMAP.md](docs/KNOWN_ISSUES_AND_ROADMAP.md).
 - This is experimental software; crashes, missing sounds, and rendering issues are expected.
 
 ## Upstream and legal
 
-Oblivios continues the iOS work based on the original [TTOM Android static-recompilation project](https://github.com/ttom795/Oblivion_Android). This repository is an independent, unofficial project and is not affiliated with or endorsed by Bethesda or ZeniMax.
+**Original Android port / upstream source:** [ttom795/Oblivion_Android](https://github.com/ttom795/Oblivion_Android), a static recompilation of the original 2006 PC game for Android. Oblivios is an independent iOS adaptation based on that project; the upstream repository is the source reference, not an iOS release. This repository is unofficial and is not affiliated with or endorsed by Bethesda or ZeniMax.
 
 The Elder Scrolls, Oblivion, Bethesda and related marks and game assets belong to their respective owners. Third-party components retain their own licenses; see the license files in their source directories.
 

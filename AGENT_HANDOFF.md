@@ -28,6 +28,17 @@
 - Audio is not claimed fixed until the user tests Build 36 on iPhone.
 - If still silent, inspect a fresh Build 36 log. Investigate audio-session output/peak samples and exact COM CLSID/IID failures. Avoid speculative COM stubs and do not modify graphics.
 
+## Known issues and future work
+- The detailed prioritized list is in docs/KNOWN_ISSUES_AND_ROADMAP.md; keep it updated when issues are confirmed or resolved.
+- Build 36 still needs physical iPhone verification. Audio is not confirmed fixed.
+- Investigate DirectSound/COM E_NOINTERFACE failures by exact CLSID/IID; do not add speculative stubs.
+- Audit unresolved imports / rt_unimpl traps and reproduce crashes from fresh device logs.
+- Verify save path mapping and full save-file operations inside the app sandbox.
+- Validate all launcher startup settings, supported resolution selection, and touch controls on-device.
+- Test background/foreground recovery, long-session frame pacing, memory growth, and thermal behavior.
+- Keep DXMT experimental and disabled until it passes reproducible build and device gameplay tests.
+- Add a project-wide license only after ownership and third-party license review.
+
 ## Windows build
 Build the next DXVK-based iOS version with a new build number:
 ```powershell
@@ -39,4 +50,4 @@ Package only after verifying the app bundle. IPA files are unsigned by design an
 - Users must provide their own legally obtained game files.
 - Never commit game executables, DLLs, BSA/ESM/ESP data, saves, device Documents snapshots, runtime logs, local SDKs, or IDE databases.
 - No project-wide license has been assigned. Third-party components retain their own licenses.
-- The public README and `docs/RELEASE_NOTES_BUILD36.md` are the current project-facing documentation.
+- The public README, `docs/RELEASE_NOTES_BUILD36.md`, and `docs/KNOWN_ISSUES_AND_ROADMAP.md` are the current project-facing documentation.
